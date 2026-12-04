@@ -1,8 +1,7 @@
-"""TEST-ONLY independent oracle for the SPEC.md encoding, built on python-chess.
+"""Independent test reference for the SPEC.md encoding, built on python-chess.
 
-This deliberately re-implements SPEC §1/§2 so the contract test can catch bugs
-in either language. It must NEVER be imported outside `training/tests/`
-(CLAUDE.md Law 1: production encoding lives only in Rust).
+The contract test uses this implementation to catch bugs in either the Rust
+encoder or the Python reader. Production encoding stays in Rust.
 """
 
 from __future__ import annotations

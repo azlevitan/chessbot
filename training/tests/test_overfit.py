@@ -1,8 +1,7 @@
-"""GATE 3: SE-ResNet-6x64 memorizes one synthetic batch, and ONNX export matches PyTorch.
+"""Check that SE-ResNet-6x64 can memorize one batch and export to ONNX.
 
-The batch is random tensors (no chess encoding, CLAUDE.md Law 1) with one-hot
-policy targets: soft targets could never reach loss < 0.05, since cross-entropy
-is bounded below by the target's entropy.
+The batch uses random tensors and one-hot policy targets. The minimum possible
+cross-entropy is the target's entropy, which matters for the 0.05 loss cutoff.
 """
 
 from __future__ import annotations

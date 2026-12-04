@@ -1,5 +1,5 @@
 //! `engine dump-test-vectors --out <path>`: encode known FENs for the
-//! cross-language contract test (TASKS.md Phase 1 / Phase 2).
+//! cross-language contract test in `training/tests/test_contract.py`.
 
 use std::fs;
 use std::path::Path;
