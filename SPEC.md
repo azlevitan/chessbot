@@ -1,19 +1,20 @@
-# SPEC.md — Technical Contracts & Data Schemas
+# Engine and training specifications
 
-Sections 1–10 cover the engine and training pipeline on `main`. Section 11 describes the planned Phase 10 interface. [Build instructions and development status](README.md)
+Sections 1–10 cover the current engine and training pipeline. Section 11
+describes the planned UCI extensions. [Build instructions](README.md)
 
 ## 1. Canonical Perspective & Move Indexing (`4,168` Action Space)
 All boards and moves are canonicalized relative to the **side to move** (`us` vs `them`).
 - If `side_to_move == Color::Black`, mirror every square vertically (`sq_idx ^ 56`) before encoding planes or move indices.
-- **Deterministic Move Bijection (`0..4168`):**
+- **Move indices (`0..4168`)**
   Given canonical `from_sq` (`0..63`) and `to_sq` (`0..63`):
-  1. For all non-promotions AND Queen promotions (`Promotion::None` or `Promotion::Queen`):
+  1. For moves without promotion and queen promotions, use
      `index = from_sq * 64 + to_sq` (indices `0..4095`).
-  2. For underpromotions (`Knight = 0`, `Bishop = 1`, `Rook = 2`), where a pawn moves from rank 6 (`from_sq` in `48..55`):
+  2. For underpromotions (`Knight = 0`, `Bishop = 1`, `Rook = 2`), the pawn starts on the seventh rank (`from_sq` in `48..=55`).
      - `from_file = from_sq % 8` (`0..7`)
      - `delta = (to_sq % 8) as i32 - (from_file as i32) + 1` (`0` for left capture, `1` for straight, `2` for right capture)
      - `index = 4096 + (from_file * 9) + (delta as usize * 3) + promo_idx` (indices `4096..4167`).
-- **Castling** is indexed by the king's destination square (`e1g1` / `e1c1` canonical), matching UCI and python-chess — NOT cozy-chess's internal king-captures-rook form. The conversion lives only in `move_mapper.rs`.
+- **Castling** uses the king's destination square (`e1g1` or `e1c1` in canonical coordinates). This matches UCI and python-chess. `move_mapper.rs` converts from cozy-chess's internal king-captures-rook form.
 - **Decoding needs the board:** a Queen promotion shares `from*64+to` with no other legal move, but its index is indistinguishable from a non-promotion without context. `index_to_move(&Board, idx)` attaches `Promotion::Queen` when the piece on `from` is a pawn landing on the last rank.
 - **Illegal move masking:** MCTS computes softmax over legal moves only. The training loss masks logits outside the stored policy slots to `-1e9` before softmax, including moves dropped by the 64-slot rule in §3.
 
@@ -87,7 +88,7 @@ pub struct TrainingSample {
 A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records — no header, so §3 readers (`open_samples`, `ReplayBuffer`) work unchanged. Metadata lives in a JSON **sidecar** with the same stem (`chunk_000042.bin` ↔ `chunk_000042.json`).
 - **Naming:** `chunk_{index:06}.bin` inside a chunk directory; `index` starts at `0` and is dense.
 - **Atomic write order (Rust writer):** write `<stem>.bin.tmp` → flush + `sync_all` → rename to `<stem>.bin` → write `<stem>.json.tmp` → rename to `<stem>.json`.
-- **A chunk is complete iff** `<stem>.json` exists AND `size(<stem>.bin) == json.samples * 492`. Readers MUST ignore incomplete chunks and every `*.tmp` file. A writer about to produce index `i` first deletes any stale `chunk_i.bin`, `chunk_i.bin.tmp`, `chunk_i.json.tmp`.
+- **A chunk is complete** when `<stem>.json` exists and `size(<stem>.bin) == json.samples * 492`. Readers ignore incomplete chunks and every `*.tmp` file. A writer about to produce index `i` first deletes any stale `chunk_i.bin`, `chunk_i.bin.tmp`, and `chunk_i.json.tmp`.
 - **Sidecar schema** (`format` is always `"chessbot-chunk-v1"`; extra keys allowed, readers ignore them):
 ~~~json
 { "format": "chessbot-chunk-v1", "kind": "selfplay", "samples": 7421, "games": 50,
@@ -116,7 +117,7 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
 - **Outcome back-fill:** Every sample of a game gets `outcome_wdl` from the final result relative to that sample's side to move, and `q_value` = that ply's MCTS `root_q`.
 
 ## 8. Batched Search & Benchmark
-- **Batch size `B`** (`SearchLimits.batch`, default `1`). `B = 1` MUST reproduce the pre-batching search exactly (same visits for the same evaluator).
+- **Batch size `B`** (`SearchLimits.batch`, default `1`). With `B = 1`, the same evaluator must produce the pre-batching visit counts.
 - **Visit accounting:** Initial root expansion counts as one simulation, preserving Task 7.1's golden baseline. On a fresh, expanded tree, `root.visits == simulations` and every expanded node (root included) has `visits == 1 + sum(child.visits)`. Thus 400 simulations give 399 root-child visits. Pending virtual losses are excluded from completed simulations and fully removed before returning a result.
 - **Virtual loss:** When a leaf is selected for evaluation, every node on its path (root excluded) gets `visits += 1` and `value_sum -= 1.0` (a loss from the perspective of the side that chose that node). When the batch's results arrive, each path first undoes its virtual loss and then applies the normal §5 alternating backup.
 - **Gathering:** Up to `min(B, remaining sims)` leaves are gathered per evaluator call. Terminal leaves are backed up at once and count as simulations. A path that reaches a leaf already pending in this batch is a *collision*: undo its virtual loss and stop gathering for this batch.
@@ -207,5 +208,5 @@ The current UCI loop runs synchronously and accepts `go nodes N` and `go movetim
 - **Repetition awareness:** The game history from `position … moves …` (position hashes) is passed to the search. A non-root node whose position already occurs in the history or earlier on its own path is a terminal draw (`value 0`).
 - **Tree reuse:** When a new `position` command extends the previous one by 1–2 plies, the matching subtree becomes the new root (§7 compaction). Otherwise the tree is reset. `ucinewgame` always resets it.
 
-## Open Questions (do not act on without the owner's decision)
+## Open build question
 - Should the Cargo manifest enable the `ort` `coreml` feature only on macOS? A fresh x86-64 Linux build requires an explicit CPU library with the current manifest.

@@ -1,10 +1,13 @@
 # chessbot
 
-chessbot is an AlphaZero-style chess engine and training pipeline designed for an 8 GB Apple M1. Rust runs neural-network-guided Monte Carlo tree search (MCTS) and generates training data. PyTorch trains a policy and win/draw/loss network, then exports it to ONNX for the Rust engine.
+chessbot is an AlphaZero-style chess engine built to train on an 8 GB Apple M1.
+The Rust engine searches with Monte Carlo tree search (MCTS) and runs a PyTorch
+model exported to ONNX. The Python pipeline trains the model on human games
+and self-play, then tests each candidate against the current best model.
 
-- **Search.** PUCT with first-play urgency, a 65,536-node arena per tree, virtual-loss batching, and subtree reuse in self-play and evaluation matches. Parallel self-play combines positions from multiple games in one inference call.
-- **Rust–Python contract.** Rust canonicalizes positions to the side to move and writes 492-byte training records. Python memory-maps the records and decodes them into 18 input planes and targets over 4,168 move slots. Contract tests compare the data with an independent `python-chess` oracle.
-- **Training and evaluation.** A dual-head SE-ResNet-6x64 learns from PGN games and self-play. The generation loop resumes at saved stages, reuses completed chunks, validates ONNX exports, and evaluates candidates in color-swapped opening pairs before promotion. It maintains a replay window and writes `ladder.json` and `report.tsv`.
+- `engine/` contains the UCI engine, search, PGN conversion, and self-play.
+- `training/` contains the model, sample loader, trainer, and ONNX exporter.
+- `pipeline/` contains bootstrap, the resumable generation loop, and match reports.
 
 ## Run a smoke test
 
@@ -70,11 +73,22 @@ Use a new run directory when changing bootstrap training flags, and a fresh outp
 
 ## Current status
 
-- **Generation 0.** The recorded M1 run used 30,000 supervised updates and achieved 41.43% policy top-1 accuracy on held-out human positions and WDL loss of 0.8882. A score of 1.0 was reported in each 20-game match against the random and material baselines at 200 simulations per move. The raw model and match files are held locally. [Results and provenance](training/GENERATION_0_RESULTS.json)
-- **Self-play loop.** The training, promotion, pruning, and reporting stages are implemented and exercised by small CPU integration tests. Full-scale overnight timing, peak RSS per stage, and sustained improvement across promoted generations are open milestones. `selfplay_secs` and `match_secs` are currently unavailable in the report. [Roadmap and milestones](TASKS.md#milestones-real-m1-runs-owner-driven-not-cloud-gated)
-- **Playing interface.** UCI supports synchronous `go nodes` and `go movetime`. Game-clock management, interruptible search, live search info, runtime options, and Stockfish calibration are Phase 10 work. [Technical contracts](SPEC.md#11-planned-uci-extensions-phase-10)
+- The reported Generation 0 run reached 41.43% policy top-1 accuracy on
+  held-out human positions after 30,000 training steps. It scored 1.0 in each
+  20-game match against the random and material baselines at 200 simulations
+  per move. [Results and provenance](training/GENERATION_0_RESULTS.json)
+- Small CPU tests cover training, promotion, pruning, and reporting. The
+  full overnight M1 run and strength gains across generations are still open.
+  [M1 milestones](ROADMAP.md#m1-milestones)
+- UCI supports synchronous `go nodes` and `go movetime`. Game-clock
+  management, interruptible search, and Stockfish calibration are planned.
+  [UCI roadmap](ROADMAP.md#phase-10-play-strength-and-uci)
 
-The ladder is relative to Generation 0. It accumulates estimated Elo differences from promotion matches, and each displayed interval reflects uncertainty for that match conditional on the incumbent's point estimate. The promotion rule uses a GSPRT approximation over game outcomes. The 50-opening book wraps in longer runs, so repeated opening pairs can contribute repeated evidence.
+The generation loop writes `ladder.json` and `report.tsv`. Ladder Elo is
+relative to Generation 0. Each interval comes from a single promotion match
+with the incumbent's Elo treated as fixed. The promotion statistic counts game
+results individually, including games played after the 50-opening book wraps.
+[Match and reporting details](SPEC.md#9-matches--evaluation)
 
 ## Verification
 
@@ -86,6 +100,11 @@ python pipeline/test_uci_mate.py
 python pipeline/bench_gate.py
 ```
 
-One known fixture failure at `07e6dd2` is `test_single_game_sidecars_match_both_perspectives`. Both seeded games draw at the ply cap, so the fixture exercises draw labels only. The benchmark gate uses the uniform evaluator and measures search throughput and batch filling.
+The training suite has one known fixture failure in
+`test_single_game_sidecars_match_both_perspectives`. Both seeded games draw at
+the ply cap, so the fixture exercises draw labels only. The benchmark uses the
+uniform evaluator and measures search throughput and batch filling.
 
-The walkthrough explains the algorithms. The specification records the data contracts. The roadmap tracks milestones and historical checks. [Walkthrough](docs/NOTEBOOKLM_OVERVIEW.md) · [Specification](SPEC.md) · [Roadmap](TASKS.md)
+## Project docs
+
+[Architecture](docs/architecture.md) · [Specification](SPEC.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md)
