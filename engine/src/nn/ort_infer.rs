@@ -71,6 +71,8 @@ impl OrtEvaluator {
         let env = shared_environment()?;
         let mut builder = Session::builder(&env)
             .map_err(|e| anyhow!("creating session builder: {e}"))?
+            .with_config_entry("optimization.disable_specified_optimizers", "ConvBNFusion")
+            .map_err(|e| anyhow!("disabling ConvBNFusion: {e}"))?
             .with_intra_threads(opts.threads)
             .map_err(|e| anyhow!("setting intra-op threads: {e}"))?
             .with_memory_pattern(enabled)
