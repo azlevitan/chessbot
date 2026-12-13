@@ -1,4 +1,4 @@
-"""Device selection and memory hygiene for the 8GB M1 (CLAUDE.md Law 2)."""
+"""Select the training device and release cached MPS memory."""
 
 from __future__ import annotations
 

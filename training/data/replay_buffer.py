@@ -1,9 +1,7 @@
-"""Zero-copy ``np.memmap`` reader for Rust-written ``TrainingSample`` records.
+"""Memory-mapped reader for Rust-written ``TrainingSample`` records.
 
-Law 1 (CLAUDE.md): this module only *decodes* the bytes defined in SPEC.md §3.
-It never encodes boards or moves; all of that lives in the Rust engine.
-Law 2: records are sliced lazily from the memmap; loaders use
-``num_workers=0`` and ``pin_memory=False``.
+The engine encodes boards and moves. This module decodes the requested records
+using the layout in SPEC.md §3.
 """
 
 from __future__ import annotations
@@ -143,7 +141,7 @@ def collate_samples(samples) -> dict[str, torch.Tensor]:
 def make_loader(
     dataset: Dataset, batch_size: int, shuffle: bool = True, *, sampler: Sampler[int] | None = None,
 ) -> DataLoader:
-    """DataLoader with the 8GB-M1 guardrails baked in (CLAUDE.md Law 2)."""
+    """Build a loader without worker processes or pinned memory."""
     return DataLoader(
         dataset,
         batch_size=batch_size,

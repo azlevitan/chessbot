@@ -1,4 +1,4 @@
-//! Fixed-capacity node arena: never grows past `MAX_NODES` (CLAUDE.md Law 2).
+//! Fixed-capacity node arena, capped at `MAX_NODES`.
 
 use cozy_chess::Move;
 

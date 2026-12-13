@@ -1,19 +1,22 @@
-# SPEC.md — Technical Contracts & Data Schemas
+# Engine and training specifications
+
+Sections 1–10 cover the current engine and training pipeline. Section 11
+describes the planned UCI extensions. [Build instructions](README.md)
 
 ## 1. Canonical Perspective & Move Indexing (`4,168` Action Space)
 All boards and moves are canonicalized relative to the **side to move** (`us` vs `them`).
 - If `side_to_move == Color::Black`, mirror every square vertically (`sq_idx ^ 56`) before encoding planes or move indices.
-- **Deterministic Move Bijection (`0..4168`):**
+- **Move indices (`0..4168`)**
   Given canonical `from_sq` (`0..63`) and `to_sq` (`0..63`):
-  1. For all non-promotions AND Queen promotions (`Promotion::None` or `Promotion::Queen`):
+  1. For moves without promotion and queen promotions, use
      `index = from_sq * 64 + to_sq` (indices `0..4095`).
-  2. For underpromotions (`Knight = 0`, `Bishop = 1`, `Rook = 2`), where a pawn moves from rank 6 (`from_sq` in `48..55`):
+  2. For underpromotions (`Knight = 0`, `Bishop = 1`, `Rook = 2`), the pawn starts on the seventh rank (`from_sq` in `48..=55`).
      - `from_file = from_sq % 8` (`0..7`)
      - `delta = (to_sq % 8) as i32 - (from_file as i32) + 1` (`0` for left capture, `1` for straight, `2` for right capture)
      - `index = 4096 + (from_file * 9) + (delta as usize * 3) + promo_idx` (indices `4096..4167`).
-- **Castling** is indexed by the king's destination square (`e1g1` / `e1c1` canonical), matching UCI and python-chess — NOT cozy-chess's internal king-captures-rook form. The conversion lives only in `move_mapper.rs`.
+- **Castling** uses the king's destination square (`e1g1` or `e1c1` in canonical coordinates). This matches UCI and python-chess. `move_mapper.rs` converts from cozy-chess's internal king-captures-rook form.
 - **Decoding needs the board:** a Queen promotion shares `from*64+to` with no other legal move, but its index is indistinguishable from a non-promotion without context. `index_to_move(&Board, idx)` attaches `Promotion::Queen` when the piece on `from` is a pawn landing on the last rank.
-- **Illegal Move Masking:** Both in MCTS and loss computation, logits for illegal moves MUST be masked to `-1e9` prior to Softmax.
+- **Illegal move masking:** MCTS computes softmax over legal moves only. The training loss masks logits outside the stored policy slots to `-1e9` before softmax, including moves dropped by the 64-slot rule in §3.
 
 ## 2. Input Tensor Schema (`18 x 8 x 8` Float32 Planes)
 Constructed in Rust from a `18 * 64` flat array:
@@ -72,7 +75,7 @@ pub struct TrainingSample {
   - **Export parity (CPU PyTorch vs CPU ONNX Runtime):** reject nonfinite outputs and shape mismatches. For the seeded random-input stress cases (batches 1 and 7), compare every raw logit using `abs(onnx - reference) <= 1e-4 + 1e-6 * abs(reference)`; the relative term applies to that logit, never the largest value elsewhere in the tensor. Both heads' softmax probabilities must also agree within an absolute `1e-5`.
   - Bootstrap additionally supplies held-out Rust chunks with `export_onnx.py --parity-source PATH`. Check up to 64 evenly spaced distinct positions across the complete source, at batches 1, 7 and 32 (repeat selected positions to fill small or partial batches), keeping the stricter raw-logit absolute `1e-4` bound (no relative term). Compare policy probabilities after legal-move masking and WDL probabilities within `1e-5`. Read samples lazily through the existing chunk decoder; Python does not encode positions. Any failed check prevents bootstrap publication.
 - **Rust `ort` (`=2.0.0-rc.15`) Session Initialization:**
-  - Explicitly initialize the environment first via `let env = ort::init().build()?;` and pass `&env` into `Session::builder(&env)?` with the CoreML execution provider enabled.
+  - Initialize an ONNX Runtime environment once per process and share it across sessions. On macOS, `--ep auto` and `--ep coreml` request CoreML and allow ONNX Runtime to fall back to CPU. [Linux CPU build instructions](README.md#run-a-smoke-test)
 
 ## 5. MCTS Search Formula (PUCT)
 - Scalar value from `wdl_logits`: after Softmax `[p_loss, p_draw, p_win]`, compute `v = p_win - p_loss` in `[-1.0, 1.0]`.
@@ -85,11 +88,11 @@ pub struct TrainingSample {
 A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records — no header, so §3 readers (`open_samples`, `ReplayBuffer`) work unchanged. Metadata lives in a JSON **sidecar** with the same stem (`chunk_000042.bin` ↔ `chunk_000042.json`).
 - **Naming:** `chunk_{index:06}.bin` inside a chunk directory; `index` starts at `0` and is dense.
 - **Atomic write order (Rust writer):** write `<stem>.bin.tmp` → flush + `sync_all` → rename to `<stem>.bin` → write `<stem>.json.tmp` → rename to `<stem>.json`.
-- **A chunk is complete iff** `<stem>.json` exists AND `size(<stem>.bin) == json.samples * 492`. Readers MUST ignore incomplete chunks and every `*.tmp` file. A writer about to produce index `i` first deletes any stale `chunk_i.bin`, `chunk_i.bin.tmp`, `chunk_i.json.tmp`.
+- **A chunk is complete** when `<stem>.json` exists and `size(<stem>.bin) == json.samples * 492`. Readers ignore incomplete chunks and every `*.tmp` file. A writer about to produce index `i` first deletes any stale `chunk_i.bin`, `chunk_i.bin.tmp`, and `chunk_i.json.tmp`.
 - **Sidecar schema** (`format` is always `"chessbot-chunk-v1"`; extra keys allowed, readers ignore them):
 ~~~json
 { "format": "chessbot-chunk-v1", "kind": "selfplay", "samples": 7421, "games": 50,
-  "model": "data_store/runs/main/gens/gen_0003/model.onnx",   // or "uniform"
+  "model": "data_store/runs/main/gens/gen_0003/model.onnx",
   "seed": 3001000, "sims": 200, "max_plies": 512, "temp_plies": 30,
   "results": { "white": 12, "black": 10, "draw": 28 },
   "terminations": { "checkmate": 18, "resign": 4, "rule_draw": 3, "repetition": 9,
@@ -98,10 +101,11 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
 ~~~
 ~~~json
 { "format": "chessbot-chunk-v1", "kind": "pgn", "samples": 262144, "games": 3120,
-  "source": "lichess_elite_2025-01.pgn", "first_game": 2000 }   // "source" is "-" for stdin
+  "source": "lichess_elite_2025-01.pgn", "first_game": 2000 }
 ~~~
+- Uniform self-play records `"model": "uniform"`. PGN input from stdin records `"source": "-"`.
 - Selfplay game `i` (0-based within one `engine selfplay` call) uses RNG seed `seed + i`. The loop picks `seed = 1_000_000 * gen + 1_000 * chunk_index + config.seed` (§10), so `games_per_chunk <= 1000`.
-- Games are written in game-index order (a finished game waits in memory until all lower-index games are written), so output bytes do not depend on `--parallel`.
+- Games are written in game-index order (a finished game waits in memory until all lower-index games are written). Each game's RNG stream is independent of `--parallel`. Exact byte equality across batch sizes is tested with the uniform evaluator. Neural-network results can depend on provider and batch shape.
 
 ## 7. Self-Play Policy
 - **Noise:** Root Dirichlet `alpha = 0.3`, `eps = 0.25`, mixed into the root children's priors once per move: right after the root is expanded, or right away if the root is already expanded because of tree reuse.
@@ -114,7 +118,7 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
 - **Live CLI progress:** `engine selfplay` prints a heartbeat on stderr every 5 seconds, beginning before model loading. It reports the current phase, completed games (including finished games waiting for earlier game indices), emitted games, active/waiting counts, actual played moves, the oldest game's move count, attempted evaluator calls, successful evaluator input positions, the current batch size, and elapsed/in-flight/time-since-progress seconds. A single small watchdog thread can report while model loading or an evaluation is blocked. Reporting consumes no RNG and does not change sample bytes, game order, search limits, or training sidecars. The CLI reports completion after the chunk binary and JSON are published; failures receive an explicit failed phase.
 
 ## 8. Batched Search & Benchmark
-- **Batch size `B`** (`SearchLimits.batch`, default `1`). `B = 1` MUST reproduce the pre-batching search exactly (same visits for the same evaluator).
+- **Batch size `B`** (`SearchLimits.batch`, default `1`). With `B = 1`, the same evaluator must produce the pre-batching visit counts.
 - **Visit accounting:** Initial root expansion counts as one simulation, preserving Task 7.1's golden baseline. On a fresh, expanded tree, `root.visits == simulations` and every expanded node (root included) has `visits == 1 + sum(child.visits)`. Thus 400 simulations give 399 root-child visits. Pending virtual losses are excluded from completed simulations and fully removed before returning a result.
 - **Virtual loss:** When a leaf is selected for evaluation, every node on its path (root excluded) gets `visits += 1` and `value_sum -= 1.0` (a loss from the perspective of the side that chose that node). When the batch's results arrive, each path first undoes its virtual loss and then applies the normal §5 alternating backup.
 - **Gathering:** Up to `min(B, remaining sims)` leaves are gathered per evaluator call. Terminal leaves are backed up at once and count as simulations. A path that reaches a leaf already pending in this batch is a *collision*: undo its virtual loss and stop gathering for this batch.
@@ -188,14 +192,16 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
                 "max_plies": 512, "temp_plies": 30, "resign_consecutive": 3, "resign_playthrough": 0.1,
                 "ep": "auto", "threads": 1 },
   "train":    { "steps": 4000, "batch_size": 512, "lr": 0.001, "weight_decay": 0.0001,
-                "warmup_steps": 100, "steps_per_epoch": 500, "device": "auto" },
+                "warmup_steps": 100, "steps_per_epoch": 500, "device": "auto", "q_ratio": 0.3 },
   "window":   { "generations": 4, "max_samples": 1000000, "supervised_weight": [0.5, 0.3, 0.2, 0.1, 0.0] },
   "match":    { "block_games": 40, "max_games": 200, "sims": 200, "batch": 8, "max_plies": 300,
                 "elo0": 0, "elo1": 40, "alpha": 0.05, "beta": 0.05 },
   "anchors":  { "games": 20 } }
 ~~~
 
-## 11. UCI Extensions
+## 11. Planned UCI extensions (Phase 10)
+The current UCI loop runs synchronously and accepts `go nodes N` and `go movetime MS`. The following extensions are Phase 10 acceptance criteria.
+
 - **`go` limits:** `nodes N`, `movetime MS`, `wtime/btime/winc/binc MS`, `movestogo M`, `infinite`. When several are given, whichever limit is hit first stops the search. `infinite` searches until `stop` (still capped by the arena: once the arena is full, simulations continue without expanding).
 - **Time budget** (side to move has `rem` ms and `inc` ms increment): `mtg = movestogo or 30`; `budget = rem/mtg + 0.75*inc`; `budget = min(budget, rem/4) - MoveOverhead`; floor `10 ms`. `movetime` overrides the clock formula.
 - **Options** (printed after `id`, before `uciok`):
