@@ -166,7 +166,8 @@ def anchors(run_dir, gen, cfg, state) -> None:
         _cleanup(pending)
         args = SimpleNamespace(a=str(candidate / "model.onnx"), b=opponent,
                                sims=cfg["match"]["sims"], seed_base=1_000_000 * gen,
-                               max_plies=cfg["match"]["max_plies"])
+                               max_plies=cfg["match"]["max_plies"],
+                               block_games=games, batch=cfg["match"]["batch"])
         if path.exists():
             _read_block(path, args, 0, games)
             continue

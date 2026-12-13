@@ -32,7 +32,7 @@
   },
   "match": {
     "block_games": 40,
-    "max_games": 400,
+    "max_games": 200,
     "sims": 200,
     "batch": 8,
     "infer_batch": 32,

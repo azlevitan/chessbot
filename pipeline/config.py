@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from run_layout import read_json
+from pairing import CAPACITY
 
 
 DEFAULTS = {
@@ -27,7 +28,7 @@ DEFAULTS = {
         "supervised_weight": [0.5, 0.3, 0.2, 0.1, 0.0],
     },
     "match": {
-        "block_games": 40, "max_games": 400, "sims": 200, "batch": 8,
+        "block_games": 40, "max_games": 200, "sims": 200, "batch": 8,
         "max_plies": 300, "elo0": 0, "elo1": 40, "alpha": 0.05, "beta": 0.05,
     },
     "anchors": {"games": 20},
@@ -103,9 +104,8 @@ def _validate(cfg: dict) -> None:
         _integer(value, name, 2)
         if value % 2:
             raise ValueError(f"{name} must be even")
-    # Only an individual match block (or anchor match) reaches the Rust u32 CLI.
-    _integer(min(match["block_games"], match["max_games"]), "match block size", 2, 2**32 - 1)
-    _integer(cfg["anchors"]["games"], "anchors.games", 2, 2**32 - 1)
+    _integer(match["max_games"], "match.max_games", 2, CAPACITY)
+    _integer(cfg["anchors"]["games"], "anchors.games", 2, CAPACITY)
     _number(train["lr"], "train.lr", 0)
     if train["lr"] == 0:
         raise ValueError("train.lr must be positive")

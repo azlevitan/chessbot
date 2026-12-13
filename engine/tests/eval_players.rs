@@ -58,10 +58,10 @@ fn material_mcts_captures_the_hanging_queen_at_64_simulations() {
 }
 
 #[test]
-fn the_book_has_50_distinct_legal_openings_of_two_to_eight_plies() {
+fn the_book_has_500_distinct_legal_openings_of_two_to_eight_plies() {
     let book = openings();
-    assert_eq!(book.len(), 50);
-    assert_eq!(include_str!("../data/openings.txt").lines().count(), 50);
+    assert_eq!(book.len(), 500);
+    assert_eq!(include_str!("../data/openings.txt").lines().count(), 500);
     let mut seen = HashSet::new();
     for line in book {
         assert!((2..=8).contains(&line.len()));

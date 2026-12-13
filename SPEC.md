@@ -127,21 +127,25 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
 
 ## 9. Matches & Evaluation
 - **CLI:** `engine match --a <PLAYER> --b <PLAYER> --games <N even> --sims <S> --seed <X> --out <match.json> [--openings <file>] [--opening-offset K] [--max-plies 300] [--batch 8] [--moves-out <txt>] [--ep ..] [--threads ..]`
-- **`<PLAYER>`:** a path to a `.onnx` file | `uniform` (MCTS + uniform net) | `material` (MCTS + material evaluator) | `random` (uniformly random legal move, RNG seeded `X + game`).
+- **`<PLAYER>`:** a path to a `.onnx` file | `uniform` (MCTS + uniform net) | `material` (MCTS + material evaluator) | `random` (uniformly random legal move, RNG seeded `X + 2K + game`).
 - **Material evaluator:** uniform policy. It counts us/them material from planes 0..11 (P=1, N=3, B=3, R=5, Q=9, K=0), sets `d = us - them` and `v = tanh(0.25 * d)`, and reports WDL logits `ln(max(p, 1e-6))` with `p_win = (1+v)/2`, `p_draw = 0`, `p_loss = (1-v)/2`.
-- **Openings:** `engine/data/openings.txt` holds 50 lines. Each line is a space-separated UCI move sequence of 2–8 plies from the start position. Games `2k` and `2k+1` both use opening `(K + k) mod 50`. In game `2k`, A plays White; in game `2k+1`, B plays White.
+- `engine/data/openings.txt` contains 500 distinct legal positions reached by 2–8 UCI plies. IDs are zero-based line indices. IDs 0–49 retain their historical meanings. Custom books require at least 50 lines. Two lines reaching the same chess position are duplicates, including transpositions.
+- Sort IDs by the SHA-256 bytes of ASCII `X:id` (both unsigned decimal, no whitespace), breaking ties by ID. Games `2k` and `2k+1` share entry `K+k` from this permutation. A plays White first and Black second. `K` counts pairs consumed. Require `K + games/2 <= book length` and check the final player seed fits in u64. The separate 100-position `engine/data/benchmark.txt` is reserved for direct benchmarks.
 - **Play:** no Dirichlet noise, most-visited move, tree reuse on, a separate tree per player. Same termination rules as §7 minus resignation. At `max_plies`, the game is **adjudicated by material**: `|d| >= 5` → win for the side ahead, else draw.
 - **`match.json`:**
 ~~~json
-{ "format": "chessbot-match-v1", "a": "gens/gen_0004/model.onnx", "b": "gens/gen_0003/model.onnx",
+{ "format": "chessbot-match-v2", "a": "gens/gen_0004/model.onnx", "b": "gens/gen_0003/model.onnx",
   "games": 40, "a_wins": 15, "b_wins": 9, "draws": 16, "a_score": 0.575,
+  "batch": 8, "book_sha256": "513b002018bbf6532a16417373c007e7c57d1b9d113cebde643686c1eb337c7f",
   "sims": 200, "seed": 4000, "opening_offset": 20, "max_plies": 300,
-  "results": [ { "game": 0, "opening": 20, "white": "a", "result": "1-0",
+  "results": [ { "game": 0, "opening": 459, "white": "a", "result": "1-0",
                  "termination": "checkmate", "plies": 87 } ] }
 ~~~
 - **`--moves-out`** (optional): one line per game, `<game> <white:a|b> <result> <uci moves…>`, opening moves included.
-- **Elo from a score:** `x = (W + 0.5 D) / n`, clamped to `[1/(2n), 1 - 1/(2n)]`; `elo = -400 * log10(1/x - 1)`. 95% CI: `x ± 1.96 * sqrt(var / n)` mapped through the same formula, where `var = (W(1-x)² + D(0.5-x)² + L x²) / n`.
-- **SPRT (GSPRT approximation):** `s_i = 1 / (1 + 10^(-elo_i/400))` for `elo0`, `elo1`; `LLR = n * (s1 - s0) * (2x - s0 - s1) / (2 * max(var, 1e-3))`. Bounds are `lower = ln(β/(1-α))` and `upper = ln((1-β)/α)` (±2.944 for α = β = 0.05).
+- The score is `x = (W + 0.5 D) / n` for `n` games. Clamp the score and interval endpoints to `[1/(2n), 1 - 1/(2n)]` for conversion to Elo via `400 log10(x/(1-x))`.
+- Each opening contributes one observation. `pair_counts[i]` records how often A earned `i` half-points in a pair, so `i` runs from 0 through 4 and the normalized score is `i/4`. For a target mean `s`, the pentanomial profile log-likelihood loss `D(s)` is the maximum of `sum_i pair_counts[i] log(1 + t(i/4 - s))` over `-1/(1-s) <= t <= 1/s`. Omit zero-count terms.
+- For `s_i = 1 / (1 + 10^(-elo_i/400))`, use `LLR = D(s0) - D(s1)`. Bounds are `lower = ln(β/(1-α))` and `upper = ln((1-β)/α)`. The approximate pointwise 95% interval includes means with `2 D(s) <= 3.841459`. Sequential stopping and finite-book sampling affect coverage. A promotion at the cap need not exclude zero Elo.
+- V1 reports retain their historical game-level intervals and LLR. Never mix v1 and v2 blocks in one evaluation. V2 validates the SHA-256 of the exact book bytes, the logical search batch, match settings, scheduled pair IDs and results. See [evaluation and migration](docs/EVALUATION.md).
 
 ## 10. Run Directory, RL Loop & Promotion
 ~~~
@@ -166,8 +170,8 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
   - Self-play chunks from gens `max(1, G-W+1) .. G`, taking whole chunks newest-first until the total reaches `window.max_samples` (default `W = 4`, `max_samples = 1,000,000` ≈ 492 MB on disk, memmapped, never loaded into RAM).
   - Plus the `supervised/` chunks, sampled with batch fraction `window.supervised_weight[min(G-1, len-1)]` (default `[0.5, 0.3, 0.2, 0.1, 0.0]`).
   - Each draw picks a source by weight, then a sample uniformly within that source.
-- **Promotion:** Matches run in blocks of `block_games` (default `40`) with `opening_offset = 20 * block` and `seed = 1_000_000 * G + block`. After each block, compute the cumulative LLR (§9, `elo0 = 0`, `elo1 = 40`, α = β = 0.05). Promote when `LLR >= upper`. Reject when `LLR <= lower`. At `max_games` (default `400`), promote iff `LLR > 0`.
-  - `decision.json`: `{"promoted":true,"reason":"sprt_accept|sprt_reject|max_games|bootstrap","games":120,"score":0.58,"elo":56.1,"elo_ci95":[12.3,100.6],"llr":2.97}`
+- **Promotion:** Matches run in blocks of `block_games` (default `40`) with `opening_offset = (block_games / 2) * block` and the same `seed = 1_000_000 * G` across blocks. After each block, compute the cumulative LLR (§9, `elo0 = 0`, `elo1 = 40`, α = β = 0.05). Promote when `LLR >= upper`. Reject when `LLR <= lower`. At `max_games` (default `200`), promote iff `LLR > 0`.
+  - `decision.json`: `{"promoted":true,"reason":"sprt_accept","games":200,"score":0.59,"elo":63.23,"elo_ci95":[23.89,103.19],"llr":4.21,"pair_counts":[6,14,37,24,19]}`
 - **Resign threshold update:** After a generation's self-play, compute the false-positive rate (`sum(false_positives) / sum(playthrough_games)`, skipped when there are 0 playthrough games). If it is `> 0.05`, set `resign_threshold = max(resign_threshold - 0.02, -0.99)` in `run.json`. Gen-1 starts at `-0.95`.
 - **Elo ladder (`ladder.json`):** `[{"gen":0,"elo":0.0,"ci95":[0,0],"vs_random":0.97,"vs_material":0.81}, …]`. Each promoted gen `G` gets `elo = elo(best before G) + decision.elo`. `vs_*` are anchor-match scores of `anchors.games` (default `20`) games at the match `sims`.
   - Generation 0 has `ci95 = [0,0]`. Later intervals are the promotion's `decision.elo_ci95` shifted by the previous best's point Elo; they describe conditional match uncertainty, not accumulated ladder uncertainty.
@@ -186,7 +190,7 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
   "train":    { "steps": 4000, "batch_size": 512, "lr": 0.001, "weight_decay": 0.0001,
                 "warmup_steps": 100, "steps_per_epoch": 500, "device": "auto" },
   "window":   { "generations": 4, "max_samples": 1000000, "supervised_weight": [0.5, 0.3, 0.2, 0.1, 0.0] },
-  "match":    { "block_games": 40, "max_games": 400, "sims": 200, "batch": 8, "max_plies": 300,
+  "match":    { "block_games": 40, "max_games": 200, "sims": 200, "batch": 8, "max_plies": 300,
                 "elo0": 0, "elo1": 40, "alpha": 0.05, "beta": 0.05 },
   "anchors":  { "games": 20 } }
 ~~~

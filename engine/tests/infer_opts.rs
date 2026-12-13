@@ -183,6 +183,6 @@ fn search_benchmark_and_matches_accept_explicit_fixed_batch_without_changing_the
                            "--infer-batch", "32", "--out", path.to_str().unwrap()]);
     assert!(matched.status.success(), "{}", String::from_utf8_lossy(&matched.stderr));
     let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(json["format"], "chessbot-match-v1");
+    assert_eq!(json["format"], "chessbot-match-v2");
     assert_eq!(json["games"], 2);
 }

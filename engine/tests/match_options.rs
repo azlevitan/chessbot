@@ -54,7 +54,8 @@ fn invalid_limits_options_and_models_preserve_existing_outputs() {
         ("--games", "4294967296"), ("--sims", "0"), ("--sims", "1"),
         ("--sims", "bad"), ("--batch", "0"), ("--batch", "-1"),
         ("--max-plies", "0"), ("--max-plies", "7"), ("--max-plies", "-1"),
-        ("--opening-offset", "-1"), ("--seed", "18446744073709551615"),
+        ("--games", "1002"), ("--opening-offset", "500"),
+        ("--opening-offset", "18446744073709551615"), ("--opening-offset", "-1"), ("--seed", "18446744073709551615"),
         ("--seed", "-1"), ("--threads", "0"), ("--ep", "gpu"),
         ("--a", ""), ("--b", "/definitely-missing-chessbot-match-model.onnx"),
         ("--a", "/definitely-missing-chessbot-match-model.onnx"),
@@ -123,7 +124,7 @@ fn output_paths_that_overlap_a_temporary_name_are_published_safely_or_rejected()
         let output = command(&args);
         if output.status.success() {
             let report: serde_json::Value = serde_json::from_slice(&fs::read(json).unwrap()).unwrap();
-            assert_eq!(report["format"], "chessbot-match-v1");
+            assert_eq!(report["format"], "chessbot-match-v2");
             assert_eq!(report["games"], 2);
             let log = fs::read_to_string(moves).unwrap();
             assert_eq!(log.lines().count(), 2);

@@ -167,6 +167,13 @@ def decision_ready(path: Path) -> dict | None:
     games, score = decision.get("games"), decision.get("score")
     if type(games) is not int or games <= 0 or type(score) not in (int, float) or not 0 <= score <= 1:
         return None
+    if "pair_counts" in decision:
+        counts = decision["pair_counts"]
+        if (not isinstance(counts, list) or len(counts) != 5
+                or any(type(c) is not int or c < 0 for c in counts)
+                or 2 * sum(counts) != games
+                or score != sum(i * c for i, c in enumerate(counts)) / (2 * games)):
+            return None
     interval = decision.get("elo_ci95")
     values = [decision.get("elo"), decision.get("llr")]
     if not isinstance(interval, list) or len(interval) != 2:

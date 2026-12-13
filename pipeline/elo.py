@@ -1,4 +1,6 @@
-"""Pure Elo/GSPRT math for SPEC §9 and promotion decisions for SPEC §10.
+"""Elo conversions and historical game-level GSPRT for v1 reports.
+
+New evaluation uses the paired likelihood in paired.py (SPEC §9).
 
 ``score`` reports the raw empirical score. As defined in §9, the other
 statistics use x clamped to [1/(2n), 1 - 1/(2n)], including the variance and
@@ -44,16 +46,24 @@ def _statistics(w: int, d: int, l: int) -> tuple[int, float, float]:
     return n, x, variance
 
 
-def _to_elo(x: float, n: int) -> float:
+def score_to_elo(x: float, n: int) -> float:
     x = _clamp(x, n)
     return 400.0 * (math.log10(x) - math.log10(1.0 - x))
 
 
-def _expected_score(rating: float) -> float:
+def expected_score(rating: float) -> float:
     # This form of the SPEC logistic avoids overflow for finite large ratings.
     exponent = rating * (math.log(10.0) / 400.0)
     tail = math.exp(-abs(exponent))
     return 1.0 / (1.0 + tail) if exponent >= 0 else tail / (1.0 + tail)
+
+
+def hypotheses(elo0: float, elo1: float) -> tuple[float, float]:
+    """Convert a pair of ordered Elo hypotheses to expected scores."""
+    elo0, elo1 = _finite(elo0, "elo0"), _finite(elo1, "elo1")
+    if elo0 >= elo1:
+        raise ValueError("elo0 must be less than elo1")
+    return expected_score(elo0), expected_score(elo1)
 
 
 def score(w: int, d: int, l: int) -> float:
@@ -65,23 +75,20 @@ def score(w: int, d: int, l: int) -> float:
 def elo(w: int, d: int, l: int) -> float:
     """Relative Elo from the finite-sample clamped score."""
     n, x, _ = _statistics(w, d, l)
-    return _to_elo(x, n)
+    return score_to_elo(x, n)
 
 
 def elo_ci95(w: int, d: int, l: int) -> tuple[float, float]:
     """Normal 95% score interval mapped to Elo; no SPRT variance floor."""
     n, x, variance = _statistics(w, d, l)
     margin = 1.96 * math.sqrt(variance / n)
-    return _to_elo(x - margin, n), _to_elo(x + margin, n)
+    return score_to_elo(x - margin, n), score_to_elo(x + margin, n)
 
 
 def llr(w: int, d: int, l: int, elo0: float, elo1: float) -> float:
     """SPEC's GSPRT approximation, positive in favor of elo1."""
-    elo0, elo1 = _finite(elo0, "elo0"), _finite(elo1, "elo1")
-    if elo0 >= elo1:
-        raise ValueError("elo0 must be less than elo1")
+    s0, s1 = hypotheses(elo0, elo1)
     n, x, variance = _statistics(w, d, l)
-    s0, s1 = _expected_score(elo0), _expected_score(elo1)
     return n * (s1 - s0) * (2.0 * x - s0 - s1) / (2.0 * max(variance, 1e-3))
 
 

@@ -9,6 +9,7 @@ import pytest
 from config import load_config
 from run_layout import REPO_ROOT, generation_dir, write_json_atomic
 import stages
+from test_evaluate import report
 
 
 @pytest.fixture
@@ -197,16 +198,7 @@ def test_promoted_anchors_resume_opponents_independently(tmp_path, cfg, monkeypa
         assert kwargs["check"] is True
         options = dict(zip(command[2::2], command[3::2]))
         calls.append(options["--b"])
-        games, offset = int(options["--games"]), int(options.get("--opening-offset", 0))
-        write_json_atomic(Path(options["--out"]), {
-            "format": "chessbot-match-v1", "a": options["--a"], "b": options["--b"],
-            "games": games, "a_wins": 0, "b_wins": 0, "draws": games, "a_score": .5,
-            "sims": int(options["--sims"]), "seed": int(options["--seed"]),
-            "opening_offset": offset, "max_plies": int(options["--max-plies"]),
-            "results": [{"game": i, "opening": (offset + i // 2) % 50,
-                         "white": "a" if i % 2 == 0 else "b", "result": "1/2-1/2",
-                         "termination": "ply_cap", "plies": 10} for i in range(games)],
-        })
+        write_json_atomic(Path(options["--out"]), report(options))
 
     monkeypatch.setattr(stages.subprocess, "run", run)
     current = {**state(), "best_gen": 1}

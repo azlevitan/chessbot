@@ -20,12 +20,14 @@ The HTML charts show training objective, fixed training-probe and held-out polic
 | `training.csv` | One baseline or epoch evaluation within an optimizer attempt | Loss, accuracy, learning rate and WDL probability quality versus optimizer step |
 | `training_attempts.csv` | One training attempt, with outcome and source/probe metadata | Separate retries; identify the attempt published in `train.json` |
 | `generations.csv` | One candidate, including rejected and unfinished candidates | Validation, promotion, anchors, relative Elo, resource costs versus generation |
-| `matches.csv` | One match block with cumulative results | Cumulative W/D/L, score, Elo/CI and SPRT LLR versus games played |
+| `matches.csv` | One match block with cumulative results | Cumulative W/D/L, unique openings, score, Elo/CI, SPRT LLR and pair counts |
 | `match_games.csv` | One saved evaluation game | Game length and termination distributions, grouped by color/opening/generation |
 | `selfplay.csv` | One complete chunk, or its preserved metadata snapshot | Draw/resignation/termination rates, samples per game and audit results |
 | `stages.csv` | One stage invocation, including interrupted and failed attempts | Attempt durations and captured effective configuration |
 | `processes.csv` | One measured process/worker invocation | Peak RSS, command/unit, exit status and measurement provenance |
 | `stage_summary.csv` | One stage, aggregating its attempts | Full stage duration and resource-measurement completeness |
+
+Use the `format` column in `matches.csv` to distinguish match versions. V2 computes intervals and promotion evidence over colour-swapped pairs. `pair_counts` holds the cumulative histogram for 0, ½, 1, 1½ and 2 points per opening. V1 retains the original game-level estimates. When an opening was reused, check `unique_openings` and `diagnostics.json` before interpreting historical intervals. See [evaluation and migration](EVALUATION.md).
 
 CSV missing values are `NA`. Nested provenance is JSON inside quoted CSV fields. `diagnostics.json` lists ignored partial history records, malformed optional artifacts, missing diagnostic counters and unavailable historic SPRT settings. Check that file before drawing conclusions from a sparse plot.
 
