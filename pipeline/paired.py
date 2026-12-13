@@ -57,6 +57,10 @@ def elo_ci95(scores: list[int]) -> tuple[float, float]:
 def llr(scores: list[int], elo0: float, elo1: float) -> float:
     counts = histogram(scores)
     s0, s1 = elo.hypotheses(elo0, elo1)
+    # Mirrored hypotheses and a symmetric histogram give an exact tie.
+    # Roundoff from two profile fits must not trigger promotion at the cap.
+    if elo0 == -elo1 and counts == counts[::-1]:
+        return 0.0
     return _loss(counts, s0) - _loss(counts, s1)
 
 

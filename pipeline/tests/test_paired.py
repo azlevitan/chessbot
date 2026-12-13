@@ -129,3 +129,9 @@ def test_inconsistent_decision_histograms_cannot_promote(tmp_path):
     for bad in ([3, 0, 0, 0, 0], [0, 0, 1, 0, 3], [0, 0, True, 0, 2], [], None):
         path.write_text(json.dumps({**decision, "pair_counts": bad}))
         assert decision_ready(path) is None
+
+
+def test_symmetric_hypotheses_do_not_promote_on_floating_point_noise():
+    args = SimpleNamespace(elo0=-60, elo1=60, alpha=.05, beta=.05, max_games=200)
+    decision = paired.decide([0, 4] * 50, args)
+    assert decision["llr"] == 0 and decision["promoted"] is False
