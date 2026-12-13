@@ -7,7 +7,8 @@ import sys
 
 import pytest
 
-import elo
+import paired
+import pairing
 import evaluate
 
 
@@ -30,11 +31,13 @@ def report(options, all_wins=False):
     n = int(options["--games"])
     wins, losses = (n, 0) if all_wins else (n // 2, n // 2)
     offset, cap = int(options["--opening-offset"]), int(options["--max-plies"])
-    results = [{"game": i, "opening": (offset + i // 2) % 50,
+    order = pairing.opening_order(int(options["--seed"]))
+    results = [{"game": i, "opening": order[offset + i // 2],
                 "white": "a" if i % 2 == 0 else "b",
                 "result": "1-0" if (i < wins) == (i % 2 == 0) else "0-1",
                 "termination": "checkmate", "plies": min(8, cap)} for i in range(n)]
-    return {"format": "chessbot-match-v1", "a": options["--a"], "b": options["--b"],
+    return {"format": pairing.FORMAT, "book_sha256": pairing.BOOK_SHA256,
+            "batch": int(options.get("--batch", 8)), "a": options["--a"], "b": options["--b"],
             "games": n, "a_wins": wins, "b_wins": losses, "draws": 0,
             "a_score": wins / n, "sims": int(options["--sims"]),
             "seed": int(options["--seed"]), "opening_offset": offset,
@@ -48,9 +51,9 @@ def test_real_promotion_resume_and_zero_call_decision_rebuild(tmp_path, engine_b
     decision_path = tmp_path / "decision.json"
     before = decision_path.read_bytes()
     decision = json.loads(before)
-    assert decision["promoted"] is True and decision["reason"] == "sprt_accept"
+    assert decision["promoted"] is True and decision["reason"] in ("sprt_accept", "max_games")
     assert 0 < decision["games"] <= 40 and decision["games"] % 10 == 0
-    assert set(decision) == {"promoted", "reason", "games", "score", "elo", "elo_ci95", "llr"}
+    assert set(decision) == {"promoted", "reason", "games", "score", "elo", "elo_ci95", "llr", "pair_counts"}
     blocks = snapshots(tmp_path / "blocks")
     assert blocks and evaluate.main(args) == 0
     assert snapshots(tmp_path / "blocks") == blocks
@@ -96,13 +99,14 @@ def test_exact_arguments_short_final_block_and_cumulative_statistics(tmp_path, m
         assert command[:2] == ["unused engine", "match"] and kwargs["check"] is True
         assert options == {"--a": "model with spaces.onnx", "--b": "random",
                            "--games": str(6 if b == 0 else 4), "--sims": "32",
-                           "--seed": str(73 + b), "--opening-offset": str(20 * b),
+                           "--seed": "73", "--opening-offset": str(3 * b),
                            "--out": str(tmp_path / "blocks" / f"block_{b:02d}.json.tmp"),
                            "--batch": "3", "--max-plies": "60", "--ep": "cpu",
                            "--threads": "2"}
-    assert decision == {"promoted": False, "reason": "max_games", "games": 10,
-                        "score": 0.5, "elo": 0.0, "elo_ci95": list(elo.elo_ci95(5, 0, 5)),
-                        "llr": elo.llr(5, 0, 5, -10, 30)}
+    scores = [4, 2, 0, 4, 0]
+    assert decision == {"pair_counts": [2, 0, 1, 0, 2], "promoted": False, "reason": "max_games", "games": 10,
+                        "score": 0.5, "elo": 0.0, "elo_ci95": list(paired.elo_ci95(scores)),
+                        "llr": paired.llr(scores, -10, 30)}
 
 
 @pytest.mark.parametrize("corruption", ["not JSON", {"promoted": 1}, {"games": 4.0}])
@@ -114,7 +118,7 @@ def test_resume_stops_at_earliest_cached_decision_and_repairs_it(tmp_path, monke
     (directory / "block_00.json").write_text(json.dumps(report(options, all_wins=True)))
     (directory / "block_01.json").write_text("unused later block")
     monkeypatch.setattr(evaluate.subprocess, "run", lambda *a, **k: pytest.fail("engine called"))
-    args = evaluate.parse_args(arguments(tmp_path, **{"block-games": 4}))
+    args = evaluate.parse_args(arguments(tmp_path, **{"block-games": 4, "elo0": -400, "elo1": 400}))
     decision = evaluate.evaluate(args)
     assert decision["reason"] == "sprt_accept" and decision["games"] == 4
     path = tmp_path / "decision.json"
@@ -126,15 +130,15 @@ def test_resume_stops_at_earliest_cached_decision_and_repairs_it(tmp_path, monke
 
 
 def test_child_failure_preserves_complete_blocks_and_retries_partial_block(tmp_path, monkeypatch):
-    seeds = []
+    offsets = []
     failing = True
 
     def run(command, **kwargs):
         options = dict(zip(command[2::2], command[3::2]))
-        seeds.append(int(options["--seed"]))
+        offsets.append(int(options["--opening-offset"]))
         path = Path(options["--out"])
         path.write_text("partial JSON")
-        if failing and options["--seed"] == "1":
+        if failing and options["--opening-offset"] == "2":
             raise subprocess.CalledProcessError(17, command)
         path.write_text(json.dumps(report(options)))
 
@@ -146,13 +150,14 @@ def test_child_failure_preserves_complete_blocks_and_retries_partial_block(tmp_p
     assert list(first) == ["block_00.json"] and not (tmp_path / "decision.json").exists()
     (directory / "block_01.json.tmp").write_text("stale")
     failing = False
-    assert evaluate.main(args) == 0 and seeds == [0, 1, 1]
+    assert evaluate.main(args) == 0 and offsets == [0, 2, 2]
     assert snapshots(directory)["block_00.json"] == first["block_00.json"]
     assert not list(tmp_path.rglob("*.tmp"))
 
 
 @pytest.mark.parametrize("cached", [False, True])
 @pytest.mark.parametrize("change", [
+    {"book_sha256": "wrong"}, {"batch": 7}, {"format": "chessbot-match-v1"},
     {"format": "wrong"}, {"a": "other"}, {"games": 2}, {"a_wins": True},
     {"draws": -1}, {"b_wins": 0}, {"seed": 5}, {"sims": 2},
     {"opening_offset": 20}, {"max_plies": 100}, {"a_score": 0.9}, {"results": []},
@@ -180,7 +185,7 @@ def test_bad_cached_or_fresh_reports_are_rejected(tmp_path, monkeypatch, change,
 @pytest.mark.parametrize("flag,value", [
     ("block-games", "0"), ("block-games", "3"), ("max-games", "-2"), ("max-games", "3"),
     ("sims", "1"), ("batch", "0"), ("threads", "0"), ("max-plies", "0"),
-    ("seed-base", "-1"), ("alpha", "nan"), ("alpha", "0"), ("beta", "1"),
+    ("max-games", "1002"), ("seed-base", str(2**64 - 39)), ("seed-base", "-1"), ("alpha", "nan"), ("alpha", "0"), ("beta", "1"),
     ("elo0", "40"), ("elo1", "inf"), ("ep", "gpu"),
 ])
 def test_invalid_arguments_fail_before_outputs(tmp_path, flag, value):

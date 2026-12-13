@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 
+from process_metrics import measured_run
+
 from run_layout import REPO_ROOT, generation_dir, read_json, write_json_atomic
 
 
@@ -73,18 +75,18 @@ def flags(values: dict, keys) -> list[str]:
 
 
 def training_process(script: str, *arguments) -> None:
-    subprocess.run([sys.executable, str(REPO_ROOT / "training" / script),
-                    *map(str, arguments)], check=True)
+    measured_run([sys.executable, str(REPO_ROOT / "training" / script),
+                  *map(str, arguments)], unit=script, check=True)
 
 
 def valid_onnx(path: Path) -> bool:
     if not path.is_file():
         return False
     try:
-        subprocess.run(
+        measured_run(
             [sys.executable, "-c", "import sys; from export_onnx import check_contract; "
              "check_contract(sys.argv[1])", str(path)], cwd=REPO_ROOT / "training",
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            unit="check_contract", check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
     except subprocess.CalledProcessError:
         return False
@@ -165,6 +167,13 @@ def decision_ready(path: Path) -> dict | None:
     games, score = decision.get("games"), decision.get("score")
     if type(games) is not int or games <= 0 or type(score) not in (int, float) or not 0 <= score <= 1:
         return None
+    if "pair_counts" in decision:
+        counts = decision["pair_counts"]
+        if (not isinstance(counts, list) or len(counts) != 5
+                or any(type(c) is not int or c < 0 for c in counts)
+                or 2 * sum(counts) != games
+                or score != sum(i * c for i, c in enumerate(counts)) / (2 * games)):
+            return None
     interval = decision.get("elo_ci95")
     values = [decision.get("elo"), decision.get("llr")]
     if not isinstance(interval, list) or len(interval) != 2:

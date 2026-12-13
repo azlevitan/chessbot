@@ -73,10 +73,10 @@ fn material_beats_random_with_reproducible_results_and_complete_legal_move_logs(
         "--seed", "0", "--max-plies", "200"];
     let first = dir.run(&args);
     let report = &first.2;
-    let expected_keys = ["a", "a_score", "a_wins", "b", "b_wins", "draws", "format", "games",
+    let expected_keys = ["a", "a_score", "a_wins", "b", "b_wins", "batch", "book_sha256", "draws", "format", "games",
         "max_plies", "opening_offset", "results", "seed", "sims"];
     assert_eq!(report.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), expected_keys);
-    assert_eq!(report["format"], "chessbot-match-v1");
+    assert_eq!(report["format"], "chessbot-match-v2");
     assert_eq!(report["a"], "material");
     assert_eq!(report["b"], "random");
     assert_eq!(report["games"], 20);
@@ -91,7 +91,7 @@ fn material_beats_random_with_reproducible_results_and_complete_legal_move_logs(
         assert_eq!(row.as_object().unwrap().len(), 6);
         assert_eq!(row["game"], game);
         assert_eq!(row["white"], if game % 2 == 0 { "a" } else { "b" });
-        assert_eq!(row["opening"], game / 2);
+        assert_eq!(row["opening"], [392,404,87,282,46,366,306,477,323,15][game / 2]);
         assert!(row["plies"].as_u64().unwrap() <= 200);
         assert!(["checkmate", "rule_draw", "repetition", "insufficient_material", "ply_cap"]
             .contains(&row["termination"].as_str().unwrap()));
@@ -129,12 +129,12 @@ fn uniform_players_have_colour_symmetric_pairs_at_both_batch_sizes() {
 }
 
 #[test]
-fn opening_offset_wraps_and_opening_moves_count_toward_the_ply_cap() {
+fn opening_offset_skips_pairs_and_opening_moves_count_toward_the_ply_cap() {
     let dir = TestDir::new("offset");
     let (_, log, report) = dir.run(&["--a", "random", "--b", "random", "--games", "6",
         "--sims", "2", "--seed", "0", "--opening-offset", "49", "--max-plies", "8"]);
     assert_eq!(report["opening_offset"], 49);
-    for (row, opening) in report["results"].as_array().unwrap().iter().zip([49, 49, 0, 0, 1, 1]) {
+    for (row, opening) in report["results"].as_array().unwrap().iter().zip([85, 85, 292, 292, 137, 137]) {
         assert_eq!(row["opening"], opening);
         assert_eq!(row["plies"], 8);
         assert_eq!(row["termination"], "ply_cap");
@@ -146,7 +146,7 @@ fn opening_offset_wraps_and_opening_moves_count_toward_the_ply_cap() {
 fn custom_opening_book_is_used_and_castling_is_logged_in_standard_uci() {
     let dir = TestDir::new("custom");
     let mut lines: Vec<_> = BOOK.lines().collect();
-    lines.rotate_left(1);
+    lines.swap(1, 392);
     let book = format!("{}\n", lines.join("\n"));
     let path = dir.0.join("custom.txt");
     fs::write(&path, &book).unwrap();
@@ -154,7 +154,7 @@ fn custom_opening_book_is_used_and_castling_is_logged_in_standard_uci() {
         "--sims", "2", "--seed", "0", "--max-plies", "8", "--openings", path.to_str().unwrap()]);
     let moves = replay_logs(&log, &report, &book);
     assert!(moves.iter().all(|line| line[6] == "e1g1"));
-    assert!(report["results"].as_array().unwrap().iter().all(|row| row["opening"] == 0));
+    assert!(report["results"].as_array().unwrap().iter().all(|row| row["opening"] == 392));
 }
 
 #[test]
@@ -165,7 +165,8 @@ fn random_players_are_reseeded_with_seed_plus_game_without_opening_rng_draws() {
     let logs = replay_logs(&log, &report, BOOK);
     for (game, moves) in logs.iter().enumerate() {
         let mut rngs = [StdRng::seed_from_u64(99 + game as u64), StdRng::seed_from_u64(99 + game as u64)];
-        let opening_len = BOOK.lines().nth(game / 2).unwrap().split_whitespace().count();
+        let id = report["results"][game]["opening"].as_u64().unwrap() as usize;
+        let opening_len = BOOK.lines().nth(id).unwrap().split_whitespace().count();
         let mut board = Board::default();
         for (ply, text) in moves.iter().enumerate() {
             if ply >= opening_len {
@@ -185,7 +186,7 @@ fn terminal_openings_end_before_search_and_take_precedence_over_the_cap() {
         ("g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8", "8", "repetition", "1/2-1/2"),
     ] {
         let mut lines: Vec<_> = BOOK.lines().collect();
-        lines[0] = opening;
+        lines[392] = opening;
         let book = lines.join("\n");
         let path = dir.0.join("terminal.txt");
         fs::write(&path, &book).unwrap();

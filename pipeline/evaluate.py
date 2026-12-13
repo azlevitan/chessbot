@@ -2,7 +2,7 @@
 """Resumable block matches and SPEC §10 promotion decisions (stdlib only).
 
 Resume with the same settings: match reports record players, sims, seed, opening
-offset and ply cap, but do not record batch size, provider or thread count.
+offset, book digest, logical search batch and ply cap.
 Completed blocks are the source of truth; decisions can always be rebuilt.
 """
 
@@ -10,14 +10,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 from pathlib import Path
 import re
 import subprocess
 import sys
 
 import elo
+import paired
+import pairing
 from run_layout import read_json, write_json_atomic
+from process_metrics import measured_run
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -28,12 +30,13 @@ def parse_args(argv=None) -> argparse.Namespace:
         parser.add_argument(f"--{flag}", type=Path, required=True)
     parser.add_argument("--sims", type=int, required=True)
     parser.add_argument("--seed-base", type=int, required=True)
-    for flag, default in (("block-games", 40), ("max-games", 400), ("batch", 8),
+    for flag, default in (("block-games", 40), ("max-games", 200), ("batch", 8),
                           ("max-plies", 300), ("threads", 1)):
         parser.add_argument(f"--{flag}", type=int, default=default)
     for flag, default in (("elo0", 0.0), ("elo1", 40.0), ("alpha", 0.05), ("beta", 0.05)):
         parser.add_argument(f"--{flag}", type=float, default=default)
     parser.add_argument("--ep", choices=("auto", "cpu", "coreml"), default="auto")
+    parser.add_argument("--infer-batch", type=int)
     args = parser.parse_args(argv)
     try:
         _validate(args)
@@ -43,6 +46,9 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 def _validate(args) -> None:
+    infer_batch = getattr(args, "infer_batch", None)
+    if infer_batch is not None and (type(infer_batch) is not int or not 1 <= infer_batch <= 64):
+        raise ValueError("--infer-batch must be an integer in 1..64")
     for field in ("block_games", "max_games", "batch", "max_plies", "threads"):
         value = getattr(args, field)
         if type(value) is not int or value <= 0:
@@ -51,19 +57,16 @@ def _validate(args) -> None:
         raise ValueError("--block-games and --max-games must be even")
     if not 2 <= args.sims <= 2**32 - 1 or args.max_plies > 2**32 - 1:
         raise ValueError("--sims must be 2..2^32-1 and --max-plies at most 2^32-1")
-    if min(args.block_games, args.max_games) > 2**32 - 1:
-        raise ValueError("a match block must fit the engine's u32 game count")
-    if not 0 <= args.seed_base <= 2**64 - 1:
-        raise ValueError("--seed-base must fit a nonnegative u64")
-    last = (args.max_games - 1) // args.block_games
-    # Check the largest game seed in the final full block and the tail block.
-    for block in {max(0, last - 1), last}:
-        games = min(args.block_games, args.max_games - block * args.block_games)
-        if args.seed_base + block + games - 1 > 2**64 - 1:
-            raise ValueError("--seed-base + block + game index overflows u64")
+    if args.max_games > pairing.CAPACITY:
+        raise ValueError(f"--max-games exceeds the {pairing.CAPACITY}-game opening book")
+    if not 0 <= args.seed_base <= 2**64 - args.max_games:
+        raise ValueError("--seed-base plus global game index must fit a nonnegative u64")
+    selected = pairing.opening_order(args.seed_base)[:args.max_games // 2]
+    if any(pairing.LENGTHS[i] > args.max_plies for i in selected):
+        raise ValueError("--max-plies is shorter than a scheduled opening")
     if not all(getattr(args, field) for field in ("engine", "a", "b")):
         raise ValueError("engine and player specs must not be empty")
-    elo.llr(1, 0, 1, args.elo0, args.elo1)
+    elo.hypotheses(args.elo0, args.elo1)
     elo.sprt_bounds(args.alpha, args.beta)
 
 
@@ -82,41 +85,17 @@ def _check_paths(args) -> None:
             raise ValueError("decision and block output paths must not overlap")
 
 
-def _read_block(path: Path, args, block: int, games: int) -> tuple[int, int, int]:
+def _read_block(path: Path, args, block: int, games: int) -> list[int]:
     report = read_json(path)
-    expected = {"format": "chessbot-match-v1", "a": args.a, "b": args.b,
-                "games": games, "sims": args.sims, "seed": args.seed_base + block,
-                "opening_offset": 20 * block, "max_plies": args.max_plies}
-    for key, value in expected.items():
-        if type(report.get(key)) is not type(value) or report[key] != value:
-            raise ValueError(f"{path}: incompatible match field {key}")
-    counts = tuple(report.get(key) for key in ("a_wins", "draws", "b_wins"))
-    if any(type(count) is not int or count < 0 for count in counts) or sum(counts) != games:
-        raise ValueError(f"{path}: invalid match W/D/L totals")
-    score = report.get("a_score")
-    if (type(score) not in (int, float) or not 0 <= score <= 1
-            or not math.isclose(score, elo.score(*counts), rel_tol=0, abs_tol=1e-12)):
-        raise ValueError(f"{path}: inconsistent match score")
-    results = report.get("results")
-    if not isinstance(results, list) or len(results) != games:
-        raise ValueError(f"{path}: missing game results")
-    observed = [0, 0, 0]
-    for index, result in enumerate(results):
-        if (not isinstance(result, dict)
-                or type(result.get("game")) is not int or result["game"] != index
-                or type(result.get("opening")) is not int
-                or result["opening"] != (20 * block + index // 2) % 50
-                or result.get("white") != ("a" if index % 2 == 0 else "b")
-                or result.get("result") not in ("1-0", "0-1", "1/2-1/2")
-                or type(result.get("plies")) is not int
-                or not 0 <= result["plies"] <= args.max_plies):
-            raise ValueError(f"{path}: invalid game result {index}")
-        draw = result["result"] == "1/2-1/2"
-        a_win = (result["result"] == "1-0") == (result["white"] == "a")
-        observed[1 if draw else (0 if a_win else 2)] += 1
-    if tuple(observed) != counts:
-        raise ValueError(f"{path}: game results disagree with W/D/L totals")
-    return counts
+    if report.get("format") == "chessbot-match-v1":
+        raise ValueError(f"{path}: legacy v1 match cannot be combined with v2. "
+                         "Use the original engine and pipeline to finish a v1 match.")
+    try:
+        return pairing.validate(report, games=games, offset=block * args.block_games // 2,
+                                seed=args.seed_base, a=args.a, b=args.b, sims=args.sims,
+                                max_plies=args.max_plies, batch=args.batch)
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
 
 
 def _cleanup(temporary: Path) -> None:
@@ -127,7 +106,7 @@ def _cleanup(temporary: Path) -> None:
             path.unlink(missing_ok=True)
 
 
-def _block(args, block: int, games: int) -> tuple[int, int, int]:
+def _block(args, block: int, games: int) -> list[int]:
     path = args.out_dir / f"block_{block:02d}.json"
     temporary = path.with_name(path.name + ".tmp")
     _cleanup(temporary)
@@ -135,15 +114,17 @@ def _block(args, block: int, games: int) -> tuple[int, int, int]:
         return _read_block(path, args, block, games)
     command = [args.engine, "match", "--a", args.a, "--b", args.b,
                "--games", str(games), "--sims", str(args.sims),
-               "--opening-offset", str(20 * block), "--seed", str(args.seed_base + block),
+               "--opening-offset", str(block * args.block_games // 2), "--seed", str(args.seed_base),
                "--out", str(temporary), "--batch", str(args.batch),
                "--max-plies", str(args.max_plies), "--ep", args.ep,
                "--threads", str(args.threads)]
+    if getattr(args, "infer_batch", None) is not None:
+        command.extend(["--infer-batch", str(args.infer_batch)])
     try:
-        subprocess.run(command, check=True)
-        counts = _read_block(temporary, args, block, games)
+        measured_run(command, unit=f"block_{block:02d}", check=True)
+        scores = _read_block(temporary, args, block, games)
         temporary.replace(path)
-        return counts
+        return scores
     finally:
         _cleanup(temporary)
 
@@ -155,19 +136,12 @@ def evaluate(args) -> dict:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     decision_tmp = args.decision.with_name(args.decision.name + ".tmp")
     decision_tmp.unlink(missing_ok=True)
-    w = d = l = 0
-    for block in range((args.max_games + args.block_games - 1) // args.block_games):
-        counts = _block(args, block, min(args.block_games, args.max_games - w - d - l))
-        w, d, l = (total + count for total, count in zip((w, d, l), counts))
-        games = w + d + l
-        reason, promoted = elo.decide(w, d, l, games, args.max_games,
-                                      args.elo0, args.elo1, args.alpha, args.beta)
-        if reason is None:
+    scores = []
+    for block, start in enumerate(range(0, args.max_games, args.block_games)):
+        scores.extend(_block(args, block, min(args.block_games, args.max_games - start)))
+        decision = paired.decide(scores, args)
+        if decision is None:
             continue
-        decision = {"promoted": promoted, "reason": reason, "games": games,
-                    "score": elo.score(w, d, l), "elo": elo.elo(w, d, l),
-                    "elo_ci95": list(elo.elo_ci95(w, d, l)),
-                    "llr": elo.llr(w, d, l, args.elo0, args.elo1)}
         canonical = json.dumps(decision, allow_nan=False, sort_keys=True) + "\n"
         try:
             unchanged = args.decision.read_text(encoding="utf-8") == canonical

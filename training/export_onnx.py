@@ -24,7 +24,7 @@ INPUT_NAME = "input_planes"
 OUTPUT_NAMES = ("policy_logits", "wdl_logits")
 
 
-def export_onnx(model: ChessNet, out_path: str | Path) -> Path:
+def export_onnx(model: ChessNet, out_path: str | Path, *, fold: bool = True) -> Path:
     """Export `model` (eval, CPU) to a single-file ONNX with dynamic batch size.
 
     Uses the TorchScript exporter (`dynamo=False`): the dynamo exporter in
@@ -47,6 +47,7 @@ def export_onnx(model: ChessNet, out_path: str | Path) -> Path:
             opset_version=OPSET,
             dynamic_axes={name: axes for name in (INPUT_NAME, *OUTPUT_NAMES)},
             dynamo=False,
+            do_constant_folding=fold,
         )
     onnx.checker.check_model(str(out_path))
     return out_path
@@ -91,7 +92,8 @@ def verify_parity(
     """
     model = model.eval().cpu()
     x = inputs.detach().cpu().float()
-    with torch.no_grad():
+    # NNPACK rounding on M1 can exceed the raw-logit limit at batch 32.
+    with torch.no_grad(), torch.backends.nnpack.flags(enabled=False):
         ref = [t.numpy() for t in model(x)]
     sess = session if session is not None else ort.InferenceSession(
         str(path), providers=["CPUExecutionProvider"]
@@ -164,12 +166,22 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         validate_paths(args.checkpoint, args.out, args.parity_source)
+        torch.set_num_threads(1)
+        if torch.get_num_interop_threads() != 1:
+            torch.set_num_interop_threads(1)
         positions = (load_parity_positions(args.parity_source)
                      if args.parity_source is not None else None)
         model = load_checkpoint(args.checkpoint)
-        export_onnx(model, args.out)
+        # Keep batch normalization explicit in both the exported graph and the CPU session.
+        export_onnx(model, args.out, fold=False)
         check_contract(args.out)
-        session = ort.InferenceSession(str(args.out), providers=["CPUExecutionProvider"])
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.add_session_config_entry("optimization.disable_specified_optimizers", "ConvBNFusion")
+        session = ort.InferenceSession(
+            str(args.out), sess_options=options, providers=["CPUExecutionProvider"]
+        )
         gen = torch.Generator().manual_seed(0)
         worst = 0.0
         for batch in (1, 7):

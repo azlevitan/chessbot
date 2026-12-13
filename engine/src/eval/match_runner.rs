@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::adjudicate::adjudicate;
 use super::players::Player;
+use super::openings::{opening_order, parse_book};
 use crate::cli::bin_writer::GameResult;
 use crate::nn::infer_opts::InferOptions;
 use crate::uci::notation::move_to_uci;
@@ -24,29 +25,26 @@ pub struct MatchConfig {
 
 impl MatchConfig {
     /// Validate before constructing players or opening any output files.
-    pub fn validate(&self, book: &[Vec<Move>]) -> Result<()> {
+    fn schedule(&self, book: &[Vec<Move>]) -> Result<Vec<usize>> {
         ensure!(self.games > 0 && self.games % 2 == 0, "--games must be positive and even");
         ensure!(self.sims >= 2, "--sims must be at least 2");
         ensure!(self.batch > 0, "--batch must be positive");
         ensure!(self.max_plies > 0, "--max-plies must be positive");
         ensure!(!self.a.is_empty() && !self.b.is_empty(), "player specs must not be empty");
         self.infer.validate()?;
-        self.seed
-            .checked_add(u64::from(self.games - 1))
+        let end = self.opening_offset.checked_add((self.games / 2) as usize)
+            .context("--opening-offset plus pair count overflows")?;
+        ensure!(end <= book.len(), "match exceeds the {} available opening pairs", book.len());
+        self.seed.checked_add(2 * end as u64 - 1)
             .context("--seed + game index overflows u64")?;
-        ensure!(book.len() == 50, "opening book must contain exactly 50 lines");
-        for pair in 0..(self.games / 2).min(50) {
-            let index = opening_index(self.opening_offset, pair);
-            ensure!(
-                (2..=8).contains(&book[index].len()),
-                "opening {index} must contain 2–8 plies"
-            );
+        let order = opening_order(self.seed, book.len())[self.opening_offset..end].to_vec();
+        for &index in &order {
             ensure!(
                 book[index].len() <= self.max_plies as usize,
                 "--max-plies is shorter than opening {index}"
             );
         }
-        Ok(())
+        Ok(order)
     }
 }
 
@@ -77,15 +75,13 @@ pub struct MatchReport {
     pub seed: u64,
     pub opening_offset: usize,
     pub max_plies: u32,
+    pub batch: usize,
+    pub book_sha256: String,
     pub results: Vec<MatchGame>,
 }
 
-fn opening_index(offset: usize, pair: u32) -> usize {
-    (offset % 50 + pair as usize % 50) % 50
-}
-
-fn play_game(cfg: &MatchConfig, book: &[Vec<Move>], game: u32) -> Result<MatchGame> {
-    let seed = cfg.seed + u64::from(game); // Checked by MatchConfig::validate.
+fn play_game(cfg: &MatchConfig, book: &[Vec<Move>], game: u32, opening: usize) -> Result<MatchGame> {
+    let seed = cfg.seed + 2 * cfg.opening_offset as u64 + u64::from(game);
     // Each invocation drops both players before the next game loads its models.
     let mut players = [
         Player::from_spec(&cfg.a, cfg.sims, cfg.batch, &cfg.infer, seed)
@@ -94,7 +90,6 @@ fn play_game(cfg: &MatchConfig, book: &[Vec<Move>], game: u32) -> Result<MatchGa
             .context("constructing player B")?,
     ];
     let a_white = game % 2 == 0;
-    let opening = opening_index(cfg.opening_offset, game / 2);
     let mut board = Board::default();
     let mut history = vec![board.hash()];
     let mut moves = Vec::new();
@@ -134,10 +129,14 @@ fn play_game(cfg: &MatchConfig, book: &[Vec<Move>], game: u32) -> Result<MatchGa
 }
 
 /// Complete pairs sequentially, preserving at most two trees and evaluators.
-pub fn run_match(cfg: &MatchConfig, book: &[Vec<Move>]) -> Result<MatchReport> {
-    cfg.validate(book)?;
+pub fn run_match(cfg: &MatchConfig, text: &str) -> Result<MatchReport> {
+    let book = parse_book(text)?;
+    let order = cfg.schedule(&book)?;
     let mut report = MatchReport {
-        format: "chessbot-match-v1",
+        format: "chessbot-match-v2",
+        batch: cfg.batch,
+        book_sha256: hmac_sha256::Hash::hash(text.as_bytes()).iter()
+            .map(|byte| format!("{byte:02x}")).collect(),
         a: cfg.a.clone(),
         b: cfg.b.clone(),
         games: cfg.games,
@@ -152,7 +151,8 @@ pub fn run_match(cfg: &MatchConfig, book: &[Vec<Move>]) -> Result<MatchReport> {
         results: Vec::new(),
     };
     for game in 0..cfg.games {
-        let result = play_game(cfg, book, game).with_context(|| format!("match game {game}"))?;
+        let result = play_game(cfg, &book, game, order[game as usize / 2])
+            .with_context(|| format!("match game {game}"))?;
         match (result.result, result.white) {
             ("1/2-1/2", _) => report.draws += 1,
             ("1-0", "a") | ("0-1", "b") => report.a_wins += 1,

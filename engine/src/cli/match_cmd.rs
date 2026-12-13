@@ -7,15 +7,17 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{ensure, Context, Result};
 
 use crate::eval::match_runner::{run_match, MatchConfig};
-use crate::eval::openings::{openings, parse_book};
+use crate::eval::openings::BOOK;
 use crate::nn::infer_opts::InferOptions;
 
 const USAGE: &str = "usage: engine match --a <PLAYER> --b <PLAYER> --games <N even>
     --sims <S> --seed <X> --out <match.json>
     [--openings <file>] [--opening-offset 0] [--max-plies 300] [--batch 8]
-    [--moves-out <txt>] [--ep auto|cpu|coreml] [--threads 1]
+    [--moves-out <txt>] [--ep auto|cpu|coreml] [--threads 1] [--infer-batch N]
 PLAYER is an ONNX path, uniform, material, or random.
-Opening books contain 50 distinct legal UCI sequences of 2–8 plies.
+Books contain at least 50 distinct positions after 2–8 legal UCI plies.
+Use the same seed for every block. Offset counts pairs skipped in the shuffled book.
+The embedded book has 500 pairs. Matches cannot wrap around.
 The ply cap includes opening moves and must accommodate each selected opening.";
 
 struct MatchArgs {
@@ -45,7 +47,7 @@ fn parse_args(args: &[String]) -> Result<MatchArgs> {
                 flag.as_str(),
                 "--a" | "--b" | "--games" | "--sims" | "--seed" | "--out"
                     | "--openings" | "--opening-offset" | "--max-plies" | "--batch"
-                    | "--moves-out" | "--ep" | "--threads"
+                    | "--moves-out" | "--ep" | "--threads" | "--infer-batch"
             ),
             "unknown argument for match: {flag}"
         );
@@ -62,7 +64,7 @@ fn parse_args(args: &[String]) -> Result<MatchArgs> {
             "--opening-offset" => opening_offset = number(flag, value)?,
             "--max-plies" => max_plies = number(flag, value)?,
             "--batch" => batch = number(flag, value)?,
-            "--ep" | "--threads" => {
+            "--ep" | "--threads" | "--infer-batch" => {
                 infer.parse_flag(flag, value)?;
             }
             _ => unreachable!(),
@@ -152,15 +154,10 @@ pub fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let a = parse_args(args)?;
-    let book = match &a.openings {
-        Some(path) => {
-            let text = fs::read_to_string(path)
-                .with_context(|| format!("reading opening book {}", path.display()))?;
-            parse_book(&text).with_context(|| format!("opening book {}", path.display()))?
-        }
-        None => openings(),
-    };
-    let report = run_match(&a.config, &book)?;
+    let external = a.openings.as_ref().map(|path| {
+        fs::read_to_string(path).with_context(|| format!("reading opening book {}", path.display()))
+    }).transpose()?;
+    let report = run_match(&a.config, external.as_deref().unwrap_or(BOOK))?;
     let json = serde_json::to_string_pretty(&report)? + "\n";
     if let Some(path) = &a.moves_out {
         let mut text = String::new();
