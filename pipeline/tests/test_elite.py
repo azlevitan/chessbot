@@ -160,3 +160,33 @@ def test_from_archives_to_challenger(settings, engine_bin, ci_tiny_bootstrap):
     assert read_json(generation/"decision.json")["games"] == 4
     assert read_json(generation/"match/block_00.json")["book_sha256"] != read_json(
         work/"CB-4.json")["match"]["book_sha256"]
+
+
+def test_legacy_empty_games_and_corrupt_continuation(settings, capfd):
+    a = settings
+    # Legacy converter counts completed zero-move games, including those
+    # between two standard games that cross chunk boundaries.
+    original = a.run / "supervised"
+    new = a.run / "legacy"
+    data = game("1. e4 e5 2. Nf3 Nc6") + game("") * 9 + game("1. c4 e5")
+    subprocess.run([a.engine, "convert-pgn", "--input", "-", "--out-dir", new,
+                    "--chunk-samples", "3"], input=data, check=True)
+    original.rename(a.run / "backup")
+    new.rename(original)
+    archive(a.zips / "month.zip", game("1. c4 e5") + game("1. e4 e5 2. Nf3 Nc6")
+            + game("1. d4 d5") + game("1. e4 c5") + game("1. e4 c6"))
+    a.apply = True
+    elite.build(a)
+    assert "9 additional game counts" in capfd.readouterr().err
+    assert read_json(a.out / "manifest.json")["members"][0]["counts"] == {
+        "duplicate": 3, "train": 1, "test": 1}
+    # Corrupt the first position of the continuation chunk.
+    chunk = original / "chunk_000001.bin"
+    content = bytearray(chunk.read_bytes())
+    content[0] ^= 1
+    chunk.write_bytes(content)
+    a.out = a.run.parent / "invalid"
+    with pytest.raises(ValueError, match="conversion failed|converter stopped"):
+        elite.build(a)
+    assert "discontinuous original game" in capfd.readouterr().err
+    assert not a.out.exists()

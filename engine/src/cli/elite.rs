@@ -29,7 +29,7 @@ type Seen = HashSet<[u8; 32]>;
 
 // A game key is the complete sequence of canonical played moves. Ignore tags,
 // annotations, player names and results, including conflicting outcome labels.
-fn append_move(sample: &TrainingSample, moves: &mut Vec<u8>) -> Result<()> {
+fn append_move(sample: &TrainingSample, moves: &mut Vec<u8>) -> Result<u16> {
     ensure!(
         (1..=64).contains(&{ sample.num_legal_moves }),
         "invalid policy size"
@@ -43,8 +43,9 @@ fn append_move(sample: &TrainingSample, moves: &mut Vec<u8>) -> Result<()> {
             ensure!(p.prob == 0.0, "expected one-hot human policy");
         }
     }
-    moves.extend(played.context("missing played move")?.to_le_bytes());
-    Ok(())
+    let index = played.context("missing played move")?;
+    moves.extend(index.to_le_bytes());
+    Ok(index)
 }
 
 fn index_pool(paths: &[PathBuf], seen: &mut Seen) -> Result<()> {
@@ -53,6 +54,7 @@ fn index_pool(paths: &[PathBuf], seen: &mut Seen) -> Result<()> {
     let start = encode_sample(&Board::default(), &[], 1, 0.);
     let mut moves = Vec::new();
     let (mut starts, mut games) = (0, 0);
+    let mut board = Board::default();
     let mut buf = [0; SAMPLE_BYTES];
     for path in paths {
         let meta: serde_json::Value =
@@ -66,16 +68,36 @@ fn index_pool(paths: &[PathBuf], seen: &mut Seen) -> Result<()> {
                     seen.insert(Hash::hash(&moves));
                     moves.clear();
                 }
+                board = Board::default();
                 starts += 1;
             }
             ensure!(starts > 0, "expected standard-start supervised games");
-            append_move(&TrainingSample::from_bytes(&buf), &mut moves)?;
+            // Check continuity even across file boundaries. A missing start
+            // marker or an unexpected setup must never silently join games.
+            let expected = encode_sample(&board, &[], 1, 0.);
+            ensure!(
+                buf[..99] == expected.as_bytes()[..99],
+                "discontinuous original game {starts} in {}",
+                path.display()
+            );
+            let index = append_move(&TrainingSample::from_bytes(&buf), &mut moves)?;
+            let mv = crate::encoder::move_mapper::index_to_move(&board, index as usize)
+                .context("illegal move in original game")?;
+            board.play_unchecked(mv);
         }
     }
     ensure!(
-        starts == games && starts > 0,
+        starts <= games && starts > 0,
         "cannot verify game boundaries in original PGNs ({starts} starts, {games} games)"
     );
+    // PgnOutput counts finished games with zero moves, which emit no rows.
+    if games > starts {
+        eprintln!(
+            "{}: replay verified {starts} nonempty games, {} additional game counts without starts",
+            paths[0].display(),
+            games - starts
+        );
+    }
     seen.insert(Hash::hash(&moves));
     Ok(())
 }

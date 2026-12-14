@@ -66,6 +66,9 @@ def stream(engine, plan, inputs):
                         print("Reading", path.name, member.filename, flush=True)
                         with zipfile.ZipFile(path) as archive, archive.open(member) as src:
                             shutil.copyfileobj(src, dest, 1024 * 1024)
+            except BrokenPipeError as error:
+                status = proc.wait()
+                raise ValueError(f"converter stopped (exit {status}), see engine error above") from error
             except BaseException:
                 proc.kill()
                 raise
