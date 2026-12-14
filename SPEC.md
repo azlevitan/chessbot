@@ -226,4 +226,4 @@ The current UCI loop runs synchronously and accepts `go nodes N` and `go movetim
 
 ## Open Questions (do not act on without the owner's decision)
 - §4 requires the CoreML EP. §8 restricts CoreML to macOS so Linux gates can run. Confirm the `ort` `coreml` feature still compiles on Linux; if it does not, move it to a macOS-only target dependency.
-- CLAUDE.md quotes the arena as "~4MB" while `arena.rs` measures ~1.8 MB (28 B/node). The cap (65,536) is what matters; the number in the text is out of date.
+- CONTRIBUTING.md quotes the arena as "~4MB" while `arena.rs` measures ~1.8 MB (28 B/node). The cap (65,536) is what matters; the number in the text is out of date.
