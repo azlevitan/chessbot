@@ -138,7 +138,8 @@ directory. The loop checks the incumbent and imported files before reuse,
 updates the resignation threshold once, trains from Generation 2, exports and
 plays the usual match. The 200-game cap is unchanged. The 50/50 recommendation
 refers to sampled positions over the entire replay window and supervised source.
-It does not prescribe equal numbers of games. Review the schedule before Gen 5.
+The [Generation 5 experiments](../ROADMAP.md#generation-5-experiments) call for
+setting that weight again when preparing the next training comparison.
 
 ```bash
 "$PY" -m json.tool "$RUN/gens/gen_0004/decision.json"

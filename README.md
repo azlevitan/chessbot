@@ -79,17 +79,18 @@ Use a new run directory when changing bootstrap training flags, and a fresh outp
   held-out human positions after 30,000 training steps. It scored 1.0 in each
   20-game match against the random and material baselines at 200 simulations
   per move. [Results and provenance](training/GENERATION_0_RESULTS.json)
-- Small CPU tests cover training, promotion, pruning, and reporting. The
-  full overnight M1 run and strength gains across generations are still open.
-  [M1 milestones](ROADMAP.md#m1-milestones)
+- The [Generation 5 plan](ROADMAP.md#generation-5-experiments) compares a
+  larger human dataset, different search-value weights and a deeper network.
+  [Longer-term experiments](ROADMAP.md#longer-term-training-plan) add selected
+  Stockfish analysis to human games and self-play.
 - UCI supports synchronous `go nodes` and `go movetime`. Game-clock
   management, interruptible search, and Stockfish calibration are planned.
   [UCI roadmap](ROADMAP.md#phase-10-play-strength-and-uci)
 
 The generation loop writes `ladder.json` and `report.tsv`. Ladder Elo is
 relative to Generation 0. Each interval comes from a single promotion match
-with the incumbent's Elo treated as fixed. The promotion statistic counts game
-results individually, including games played after the 50-opening book wraps.
+with the incumbent's Elo treated as fixed. The [paired evaluator](docs/EVALUATION.md)
+plays each opening with both colours and scores the pair together.
 [Match and reporting details](SPEC.md#9-matches--evaluation)
 
 ## Verification
