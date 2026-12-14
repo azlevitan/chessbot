@@ -14,7 +14,7 @@ class WeightedSourceSampler(Sampler[int]):
 
     def __init__(
         self, source_ranges: list[tuple[int, int]], weights: list[float],
-        num_samples: int, seed: int,
+        num_samples: int, seed: int, *, track_draws: bool = False,
     ):
         self.num_samples = index(num_samples)
         self.seed = index(seed)
@@ -36,6 +36,8 @@ class WeightedSourceSampler(Sampler[int]):
         if self.num_samples and not ranges:
             raise ValueError("sampling requires a nonempty source with positive weight")
         self._ranges = ranges
+        self.track_draws = track_draws
+        self.draw_counts: list[dict] = []
         self._weights = np.asarray(active_weights, dtype=np.float64)
         if ranges:
             # Scale first so even very large finite weights normalize safely.
@@ -46,8 +48,25 @@ class WeightedSourceSampler(Sampler[int]):
         return self.num_samples
 
     def __iter__(self) -> Iterator[int]:
-        rng = np.random.default_rng(self.seed)
-        for _ in range(self.num_samples):
-            source = int(rng.choice(len(self._ranges), p=self._weights))
-            start, end = self._ranges[source]
-            yield int(rng.integers(start, end))
+        # A different row range can change rejection sampling. Keep source
+        # choices and each source's row stream independent across candidates.
+        if self.track_draws:
+            # One byte per record, allocated only for comparison training.
+            seen = [np.zeros(end - start, dtype=bool) for start, end in self._ranges]
+            self.draw_counts = [dict(draws=0, distinct=0) for _ in seen]
+        streams = np.random.SeedSequence(self.seed).spawn(len(self._ranges) + 1)
+        choice, *rows = [np.random.default_rng(stream) for stream in streams]
+        for offset in range(0, self.num_samples, 4096):
+            n = min(4096, self.num_samples - offset)
+            sources = choice.choice(len(rows), size=n, p=self._weights)
+            indices = np.empty(n, dtype=np.int64)
+            for i, (start, end) in enumerate(self._ranges):
+                mask = sources == i
+                values = rows[i].integers(start, end, size=np.count_nonzero(mask))
+                if self.track_draws:
+                    self.draw_counts[i]["draws"] += len(values)
+                    seen[i][values - start] = True
+                    if offset + n == self.num_samples:
+                        self.draw_counts[i]["distinct"] = int(np.count_nonzero(seen[i]))
+                indices[mask] = values
+            yield from indices.tolist()

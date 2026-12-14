@@ -42,8 +42,8 @@ def coverage_complete(directory: Path, stage: str) -> bool:
     # useful, but cannot retroactively measure the work that produced them.
     patterns = {
         "selfplay": ("selfplay/*", "selfplay/.inputs.json"),
-        "train": ("model.pt*", "train.json*", "train_history.jsonl"),
-        "export": ("model.onnx*",),
+        "train": ("selection.json", "model.pt*", "train.json*", "train_history.jsonl"),
+        "export": ("selection.json", "model.onnx*",),
         "match": ("match/block_*.json*", "decision.json"),
         "anchors": ("anchors/*.json*",),
     }

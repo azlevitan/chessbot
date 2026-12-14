@@ -138,7 +138,7 @@ impl<R: BufRead> PgnReader<R> {
                 return Ok((!game.is_empty()).then_some(game));
             }
             let text = String::from_utf8_lossy(&self.line).into_owned();
-            let trimmed = text.trim();
+            let trimmed = text.trim_start_matches('\u{feff}').trim();
             let free = !self.in_comment && self.var_depth == 0;
             if free && trimmed.starts_with('%') {
                 continue;

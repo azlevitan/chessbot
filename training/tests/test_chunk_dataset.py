@@ -23,6 +23,7 @@ def chunks(engine_bin, tmp_path_factory):
         ("pgn", ["convert-pgn", "--input", str(Path(__file__).parent / "fixtures/sample.pgn")]),
         ("single2", ["selfplay", "--games", "1", "--sims", "8", "--max-plies", "100", "--seed", "2"]),
         ("single5", ["selfplay", "--games", "1", "--sims", "8", "--max-plies", "100", "--seed", "5"]),
+        ("single10", ["selfplay", "--games", "1", "--sims", "8", "--max-plies", "100", "--seed", "10"]),
     ):
         subprocess.run([str(engine_bin), *command, "--out", str(directory / f"{name}.bin")], check=True)
     return directory
@@ -55,7 +56,7 @@ def test_every_item_matches_replay_buffer(chunks):
 
 def test_single_game_sidecars_match_both_perspectives(chunks):
     labels = set()
-    for name in ("single2", "single5"):
+    for name in ("single2", "single5", "single10"):
         path = chunks / f"{name}.bin"
         results = read_sidecar(path)["results"]
         dataset = ChunkDataset([path])

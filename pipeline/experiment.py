@@ -1,0 +1,123 @@
+"""Compare candidates on a single distributed import before running loop.py."""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import candidates
+import elo
+from loop import validate_state
+from loop_lock import LoopLockError, run_lock
+import paired
+import pairing
+from run_layout import ENGINE_BIN, ENGINE_DIR, read_json, read_run_json, write_json_atomic
+from shards import require
+from stage_support import flags
+from stages import _inference
+
+BOOK = ENGINE_DIR / "data/benchmark.txt"
+
+
+def screen(engine, work, plan, match, games):
+    a, b = match
+    book = BOOK.read_bytes()
+    require(book != pairing.BOOK and 2 <= games <= len(book.splitlines())*2 and games % 2 == 0,
+            "choose an even game count within the separate benchmark book")
+    cfg = plan["config"]
+    settings = cfg["match"]
+    models = [str(work/name/"model.onnx") for name in match]
+    hashes = [candidates.checked(work, plan, name)["files"]["model.onnx"] for name in match]
+    seed = plan["generation"] * 1_000_000 + 500_000
+    output = work / f"{match}-{games}.json"
+    if output.exists():
+        record = read_json(output)
+        require(record["models"] == hashes, "screened candidates changed")
+    else:
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            result = Path(tmp) / "match.json"
+            started = time.monotonic()
+            subprocess.run([engine, "match", "--a", models[0], "--b", models[1], "--out", result,
+                            "--openings", BOOK, "--games", str(games), "--seed", str(seed),
+                            *flags(settings, ("sims", "batch", "max_plies")),
+                            *flags(_inference(cfg), ("ep", "threads", "infer_batch"))], check=True)
+            record = dict(models=hashes, match=read_json(result), seconds=time.monotonic()-started)
+    scores = pairing.validate(record["match"], games=games, offset=0, seed=seed,
+                              max_plies=settings["max_plies"], a=models[0], b=models[1],
+                              sims=settings["sims"], batch=settings["batch"], book=book)
+    score = sum(scores)/(2*games)
+    record.update(score=score, elo=elo.score_to_elo(score, games), elo_ci95=list(paired.elo_ci95(scores)),
+                  pair_counts=paired.histogram(scores))
+    if not output.exists():
+        write_json_atomic(output, record)
+    print(f"{a} vs {b}: {score:.1%}, {record['elo']:+.1f} Elo, 95% CI {record['elo_ci95']}. "
+          "Screen only. No promotion decision.")
+
+
+def compare(args):
+    run, work = args.run.resolve(), args.work.resolve()
+    require(not work.is_relative_to(run), "use a comparison directory outside the run")
+    state = read_run_json(run)
+    validate_state(state)
+    path = work/"plan.json"
+    if args.action == "plan":
+        require(not work.exists(), "use a fresh comparison directory")
+        pool = args.pool.resolve() if args.pool else None
+        plan = candidates.freeze(run, state, pool)
+        work.mkdir(parents=True)
+        write_json_atomic(path, plan)
+        print(f"Generation {plan['generation']}, incumbent {plan['incumbent']}, "
+              f"training seed {plan['seed']}, candidates {list(plan['trials'])}, "
+              f"held out {plan['holdout']}. No training started.")
+        return
+    plan = read_json(path)
+    pool = Path(plan["pool"]) if plan["pool"] else None
+    require(candidates.freeze(run, state, pool) == plan, "comparison inputs changed")
+    if args.action == "train":
+        for name in args.candidates or plan["trials"]:
+            row = candidates.train_one(work, plan, name)
+            replay, human = row["draw_counts"]
+            print(f"{name}: {row['sources'][1]['samples']:,} human, "
+                  f"{row['sources'][0]['samples']:,} self-play records. "
+                  f"Distinct records drawn: {human['distinct']:,} human, "
+                  f"{replay['distinct']:,} self-play. "
+                  f"Holdout Brier human {row['val']['wdl_brier']:.4f}, "
+                  f"self-play {row['selfplay_val']['wdl_brier']:.4f}", flush=True)
+    elif args.action == "screen":
+        for match in args.pairs or (["BA","CB","DB"] if pool else ["BA","CB"]):
+            screen(args.engine.resolve(), work, plan, match, args.games)
+    else:
+        candidates.select(work, plan, args.candidate, args.apply)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ("plan", "train", "screen", "select"):
+        cmd = sub.add_parser(action)
+        cmd.add_argument("--run", type=Path, required=True)
+        cmd.add_argument("--work", type=Path, required=True)
+        if action == "plan":
+            cmd.add_argument("--pool", type=Path, help="expanded Elite pool for D")
+        elif action == "train":
+            cmd.add_argument("--candidates", nargs="+", choices=list(candidates.TRIALS))
+        elif action == "screen":
+            cmd.add_argument("--engine", type=Path, default=ENGINE_BIN)
+            cmd.add_argument("--pairs", nargs="+", choices=["BA", "CB", "DB", "DC", "CA", "DA"])
+            cmd.add_argument("--games", type=int, default=40)
+        else:
+            cmd.add_argument("--candidate", required=True, choices=list(candidates.TRIALS))
+            cmd.add_argument("--apply", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        with run_lock(args.run.resolve()):
+            compare(args)
+        return 0
+    except (ValueError, KeyError, OSError, LoopLockError, subprocess.SubprocessError) as e:
+        print(f"experiment: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,4 +1,4 @@
-"""SE-ResNet-6x64 dual-head network, exactly as specified in SPEC.md §4."""
+"""SE-ResNet with a six-block baseline and an eight-block depth trial."""
 
 from __future__ import annotations
 
@@ -54,10 +54,12 @@ class ResBlock(nn.Module):
 class ChessNet(nn.Module):
     """Input `(B, 18, 8, 8)` -> (`policy_logits (B, 4168)`, `wdl_logits (B, 3)`)."""
 
-    def __init__(self) -> None:
+    def __init__(self, blocks: int = NUM_BLOCKS) -> None:
         super().__init__()
+        if blocks not in (6, 8):
+            raise ValueError("supported trunk depths are 6 and 8")
         self.stem = nn.Sequential(conv_bn(IN_PLANES, CHANNELS, 3), nn.ReLU())
-        self.trunk = nn.Sequential(*(ResBlock() for _ in range(NUM_BLOCKS)))
+        self.trunk = nn.Sequential(*(ResBlock() for _ in range(blocks)))
         self.policy_head = nn.Sequential(
             conv_bn(CHANNELS, 32, 1),
             nn.ReLU(),

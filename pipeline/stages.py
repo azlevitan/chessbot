@@ -19,7 +19,7 @@ from stage_support import (
     remove_outputs, selfplay_info, temporary, training_process, training_ready,
     update_threshold, valid_onnx,
 )
-from window import select_window, train_args
+from window import select_window, train_args, training_seed
 from shards import verify_import
 from process_metrics import measured_run
 from analysis_selfplay import archive_selfplay, snapshot_run_selfplay
@@ -82,6 +82,10 @@ def selfplay(run_dir, gen, cfg, state) -> None:
 
 def train(run_dir, gen, cfg, state) -> None:
     run, candidate = context(run_dir, gen)
+    if (candidate / "selection.json").exists():
+        from candidates import install_selection
+        install_selection(run, candidate, state)
+        return
     if training_ready(candidate):
         return
     initial = incumbent(run, gen, state) / "model.pt"
@@ -94,7 +98,7 @@ def train(run_dir, gen, cfg, state) -> None:
     try:
         training_process("train.py", *sources, "--init", initial, "--out", checkpoint,
                          "--log-json", summary, "--val", run / "supervised_val",
-                         "--seed", cfg["seed"], "--q-ratio", cfg["train"].get("q_ratio", 0.3),
+                         "--seed", training_seed(cfg, gen), "--q-ratio", cfg["train"].get("q_ratio", 0.3),
                          *flags(cfg["train"], ("steps", "batch_size", "lr", "weight_decay",
                                               "warmup_steps", "steps_per_epoch", "device", "val_samples")))
         if not training_ready(candidate):

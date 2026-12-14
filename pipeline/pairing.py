@@ -18,14 +18,15 @@ TERMINATIONS = ("checkmate", "rule_draw", "repetition", "insufficient_material",
 
 
 @lru_cache(maxsize=8)
-def opening_order(seed: int) -> tuple[int, ...]:
+def opening_order(seed: int, size: int = len(LENGTHS)) -> tuple[int, ...]:
     """Identical to engine/src/eval/openings.rs, including tie-breaking by ID."""
-    return tuple(sorted(range(len(LENGTHS)), key=lambda i: sha256(f"{seed}:{i}".encode()).digest()))
+    return tuple(sorted(range(size), key=lambda i: sha256(f"{seed}:{i}".encode()).digest()))
 
 
 def validate(report: dict, *, games: int, offset: int, seed: int, max_plies: int,
-             a: str, b: str, sims: int, batch: int) -> list[int]:
-    expected = {"format": FORMAT, "book_sha256": BOOK_SHA256, "a": a, "b": b,
+             a: str, b: str, sims: int, batch: int, book: bytes = BOOK) -> list[int]:
+    lengths = LENGTHS if book is BOOK else tuple(len(line.split()) for line in book.splitlines())
+    expected = {"format": FORMAT, "book_sha256": sha256(book).hexdigest(), "a": a, "b": b,
                 "games": games, "sims": sims, "seed": seed, "batch": batch,
                 "opening_offset": offset, "max_plies": max_plies}
     for key, value in expected.items():
@@ -33,7 +34,7 @@ def validate(report: dict, *, games: int, offset: int, seed: int, max_plies: int
             raise ValueError(f"incompatible match field {key}")
     if (not all(isinstance(player, str) and player for player in (a, b))
             or any(type(v) is not int or v <= 0 for v in (games, max_plies, sims, batch))
-            or games % 2 or offset < 0 or 2 * offset + games > CAPACITY
+            or games % 2 or offset < 0 or 2 * offset + games > 2 * len(lengths)
             or type(seed) is not int or not 0 <= seed <= 2**64 - 2 * offset - games):
         raise ValueError("invalid match schedule")
     counts = tuple(report.get(key) for key in ("a_wins", "draws", "b_wins"))
@@ -46,7 +47,7 @@ def validate(report: dict, *, games: int, offset: int, seed: int, max_plies: int
     results = report.get("results")
     if not isinstance(results, list) or len(results) != games:
         raise ValueError("missing game results")
-    order = opening_order(seed)
+    order = opening_order(seed, len(lengths))
     observed = [0, 0, 0]
     scores = [0] * (games // 2)
     for i, result in enumerate(results):
@@ -58,7 +59,7 @@ def validate(report: dict, *, games: int, offset: int, seed: int, max_plies: int
                 or result.get("result") not in ("1-0", "0-1", "1/2-1/2")
                 or result.get("termination") not in TERMINATIONS
                 or type(result.get("plies")) is not int
-                or not LENGTHS[opening] <= result["plies"] <= max_plies):
+                or not lengths[opening] <= result["plies"] <= max_plies):
             raise ValueError(f"invalid game result {i}")
         draw = result["result"] == "1/2-1/2"
         a_win = (result["result"] == "1-0") == (result["white"] == "a")

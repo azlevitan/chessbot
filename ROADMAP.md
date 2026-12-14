@@ -10,10 +10,11 @@ analysis to human games and self-play. The eight-hour
 
 ## Generation 5 experiments
 
-The current loop trains one candidate per generation. Add support for separate
-candidate directories and selection of one challenger before running this
-comparison. Finish Generation 4 on its original revision. Start all candidates
-from the incumbent identified by `best_gen` after the promotion decision.
+Use the [Generation 5 runbook](docs/GEN5.md) to preview monthly Elite ZIPs,
+build a separate pool, and train four candidates from the same incumbent.
+The comparison is opt-in. After collecting all distributed chunks, run
+`experiment.py plan` before starting the normal loop. Select one challenger
+for the official promotion match.
 
 ### Expand the human training pool
 
@@ -52,10 +53,10 @@ weight in Generation 5.
 | C | 8 × 64 | 4.2M | 0.10 | B vs C tests added depth |
 | D | 6 × 64 | 16M | 0.10 | B vs D tests the expanded human pool |
 
-- [ ] Derive a reproducible training seed per generation. Generations 1–3
-  reused seed 0. Share the new seed across candidates and retries, and fix the
-  self-play sample sequence even when the human pool changes. Log distinct
-  human records sampled and overlap with earlier generations.
+- [x] Share a reproducible generation seed across candidates and retries.
+  Keep the self-play sequence fixed as the human pool changes. Log distinct
+  records sampled per source in each trial.
+- [ ] Measure overlap with earlier generations. Generations 1–3 reused seed 0.
 - [ ] Use the same learning-rate schedule and 4,000 updates of 512 positions.
   This draws about 1.024 million human samples per candidate. If D looks
   promising, test longer training separately and compare against a 4.2M
@@ -64,9 +65,10 @@ weight in Generation 5.
   calibration. The [current loss](training/losses.py) assigns all the search
   component to a draw at Q = 0. An even score can also reflect equal chances
   of winning and losing.
-- [ ] For C, save the architecture in the checkpoint and initialize two extra
+- [x] For C, save the architecture in the checkpoint and initialize two extra
   residual blocks as identity mappings. Verify both output heads against the
-  incumbent before training and check ONNX parity on the target devices.
+  incumbent before training.
+- [ ] Check ONNX parity and throughput on the target devices.
 
 ### Select a challenger
 
@@ -230,5 +232,4 @@ done
 | 8 | Color-swapped matches, random and material baselines, and promotion statistics | Match CLI, Elo, and block-wise evaluation tests |
 | 9 | Replay windows, resumable stages, run locking, pruning, and reporting | Small CPU generations, crash and resume, and report tests |
 
-The [README](README.md#verification) lists the current verification commands and
-known fixture issue.
+The [README](README.md#verification) lists the current verification commands.

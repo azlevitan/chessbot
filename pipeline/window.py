@@ -96,3 +96,8 @@ def train_args(sources: list[tuple[list[Path], float]]) -> list[str]:
     if not arguments:
         raise ValueError("training requires a nonempty, positive-weight source")
     return arguments
+
+
+def training_seed(cfg, gen):
+    """Deterministic on retry. Preserve the original seed at generation one."""
+    return (cfg["seed"] + gen - 1) % (2**64)

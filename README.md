@@ -81,6 +81,7 @@ Use a new run directory when changing bootstrap training flags, and a fresh outp
   per move. [Results and provenance](training/GENERATION_0_RESULTS.json)
 - The [Generation 5 plan](ROADMAP.md#generation-5-experiments) compares a
   larger human dataset, different search-value weights and a deeper network.
+  [Import Elite ZIPs and run the comparison](docs/GEN5.md).
   [Longer-term experiments](ROADMAP.md#longer-term-training-plan) add selected
   Stockfish analysis to human games and self-play.
 - UCI supports synchronous `go nodes` and `go movetime`. Game-clock
@@ -103,10 +104,8 @@ python pipeline/test_uci_mate.py
 python pipeline/bench_gate.py
 ```
 
-The training suite has one known fixture failure in
-`test_single_game_sidecars_match_both_perspectives`. Both seeded games draw at
-the ply cap, so the fixture exercises draw labels only. The benchmark uses the
-uniform evaluator and measures search throughput and batch filling.
+The benchmark uses the uniform evaluator and measures search throughput and
+batch filling.
 
 ## Project docs
 

@@ -132,7 +132,8 @@ def collect(run, job, apply=False, fill_local=False, weight=None):
                 if proposed != state and not target.exists():
                     write_run_json(run, state)
                 raise
-        print(f"Imported. Resume loop.py --until-gen {state['current_gen']} to finish.")
+        print(f"Imported. For candidate comparisons run experiment.py plan before loop.py. "
+              f"For ordinary training resume loop.py --until-gen {state['current_gen']}.")
         return missing
 
 

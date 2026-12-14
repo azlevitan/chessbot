@@ -33,4 +33,4 @@ encoding changes, run both `training/tests/test_contract.py` and
 `training/tests/test_pgn_contract.py` with the training pytest config. For search
 changes, run the UCI mate check and throughput benchmark. For pipeline changes,
 use the CPU preset and the pipeline pytest config. The README lists the full
-commands and the known fixture issue. [Verification](README.md#verification)
+commands. [Verification](README.md#verification)

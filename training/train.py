@@ -9,14 +9,14 @@ from pathlib import Path
 
 import torch
 
-from checkpoint import load_checkpoint, save_checkpoint
+from checkpoint import deepen, load_checkpoint, save_checkpoint
 from data.chunk_dataset import ChunkDataset, list_complete_chunks, read_sidecar
 from data.replay_buffer import make_loader
 from data.sampler import WeightedSourceSampler
 from device import default_device
 from models.net import ChessNet
 from train_history import TrainingHistory, fixed_loader, train_probe, validation_indices
-from train_loop import train_steps
+from train_loop import evaluate, train_steps
 
 
 def source_paths(text: str) -> list[Path]:
@@ -57,6 +57,8 @@ def parse_args(argv=None):
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--steps", type=int, required=True)
     parser.add_argument("--init", type=Path)
+    parser.add_argument("--deepen", action="store_true")
+    parser.add_argument("--selfplay-val", type=Path)
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
@@ -101,7 +103,8 @@ def main(argv=None) -> dict:
     torch.manual_seed(args.seed)
     dataset, ranges, sources = build_sources(args.source)
     sampler = WeightedSourceSampler(ranges, [s["weight"] for s in sources],
-                                    args.steps * args.batch_size, args.seed)
+                                    args.steps * args.batch_size, args.seed,
+                                    track_draws=args.selfplay_val is not None)
     loader = make_loader(dataset, args.batch_size, sampler=sampler)
     val_loader, val_paths, val_count = None, [], 0
     if args.val is not None:
@@ -113,14 +116,33 @@ def main(argv=None) -> dict:
         val_loader = fixed_loader(validation, indices, args.batch_size, args.seed)
         val_count = len(indices)
     protected = [Path(path) for source in sources for path in source["paths"]] + val_paths
+    if args.selfplay_val is not None:
+        if any(args.selfplay_val.samefile(p) for p in protected):
+            raise ValueError("self-play holdout overlaps training or validation")
+        protected.append(args.selfplay_val)
     protected += [path.with_suffix(".json") for path in protected]
     if args.history_jsonl.resolve() in {path.resolve() for path in protected}:
         raise ValueError("history-jsonl must differ from source chunks and sidecars")
     probe_loader, probe_count = train_probe(dataset, ranges, sources, args.val_samples,
                                            args.batch_size, args.seed)
     model = load_checkpoint(args.init) if args.init is not None else ChessNet()
+    replay_loader = None
+    if args.selfplay_val is not None:
+        replay = ChunkDataset([args.selfplay_val])
+        replay_loader = fixed_loader(replay, validation_indices(len(replay), args.val_samples),
+                                     args.batch_size, args.seed)
+    if args.deepen:
+        if args.init is None or val_loader is None:
+            raise ValueError("--deepen requires --init and --val")
+        with torch.no_grad():
+            planes = next(iter(val_loader))["planes"][:32]
+            reference = model(planes)
+            deepen(model)
+            if not all(torch.equal(x, y) for x, y in zip(reference, model(planes))):
+                raise ValueError("depth expansion changed initial predictions")
     device = default_device() if args.device == "auto" else torch.device(args.device)
     history = TrainingHistory(args.history_jsonl, {
+        "blocks": len(model.trunk), "sampler": "independent-streams-v1",
         "seed": args.seed, "device": str(device), "steps": args.steps,
         "batch_size": args.batch_size, "q_ratio": args.q_ratio, "lr": args.lr,
         "weight_decay": args.weight_decay, "warmup_steps": args.warmup_steps,
@@ -138,6 +160,11 @@ def main(argv=None) -> dict:
                              steps_per_epoch=args.steps_per_epoch, q_ratio=args.q_ratio,
                              val_loader=val_loader, train_probe_loader=probe_loader,
                              on_record=history.record)
+        if replay_loader is not None:
+            result["draw_counts"] = sampler.draw_counts
+            result["blocks"] = len(model.trunk)
+            result["selfplay_val"] = evaluate(model, replay_loader, device)
+            result["selfplay_val_path"] = str(args.selfplay_val)
         result.update(sources=sources, attempt_id=history.attempt_id,
                       history_file=str(args.history_jsonl.resolve()))
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -149,7 +176,12 @@ def main(argv=None) -> dict:
         temporary = log_path.with_name(log_path.name + ".tmp")
         temporary.write_text(json.dumps(result, allow_nan=False) + "\n", encoding="utf-8")
         temporary.replace(log_path)
-        history.write("complete", steps=args.steps, summary_file=str(log_path.resolve()))
+        # A trial directory moves as a unit, first to its final name and
+        # possibly again when selected. Keep sibling links portable.
+        summary_file = str(log_path.resolve())
+        if replay_loader is not None and log_path.resolve().parent == args.history_jsonl.resolve().parent:
+            summary_file = log_path.name
+        history.write("complete", steps=args.steps, summary_file=summary_file)
     except BaseException as error:
         try:
             history.failed(error)

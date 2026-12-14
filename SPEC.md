@@ -61,9 +61,9 @@ pub struct TrainingSample {
 *Note for Python reader:* Unpack the 12 `uint64` bitboards into `(12, 8, 8)` `float32` planes using bitwise shifts `((bb >> sq) & 1)` inside `__getitem__` so disk storage stays compact.
 
 ## 4. Neural Network & ONNX Contract
-- **Architecture:** `SE-ResNet-6x64`
+- **Architecture:** `SE-ResNet-6x64` by default. Checkpoints identify the trunk as `se-resnet-6x64` or `se-resnet-8x64`. The depth trial appends two blocks with zero scale and bias on the final batch normalization of each residual branch. Before training it checks both heads for exact identity on a CPU validation batch.
   - Stem: `Conv2d(18, 64, kernel_size=3, padding=1, bias=False)` -> `BatchNorm2d(64)` -> `ReLU`
-  - Trunk: 6 Residual Blocks, each with two `3x3` conv layers (64 channels) + Squeeze-and-Excitation (reduction ratio 4).
+  - Trunk: 6 or 8 Residual Blocks, each with two `3x3` conv layers (64 channels) + Squeeze-and-Excitation (reduction ratio 4).
   - Policy Head: `Conv2d(64, 32, kernel_size=1)` -> `BN` -> `ReLU` -> `Flatten` -> `Linear(32*64, 4168)` outputting `policy_logits`.
   - Value (WDL) Head: `Conv2d(64, 8, kernel_size=1)` -> `BN` -> `ReLU` -> `Flatten` -> `Linear(8*64, 64)` -> `ReLU` -> `Linear(64, 3)` outputting `wdl_logits` (`[Loss, Draw, Win]`).
 - **ONNX Export Contract:**
@@ -173,6 +173,8 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
 - **Generation 0** is the supervised net (`pipeline/bootstrap.py`). It is always promoted (`decision.json` has `"reason": "bootstrap"`).
 - **Export-only bootstrap recovery:** `pipeline/bootstrap.py --export-only` requires complete converted-data manifests, `model.pt` and `train.json`, and retries the export/publication steps without converting data or training. Missing/incomplete inputs fail without deleting the checkpoint. The original PGN and config arguments remain required; this mode does not rebuild data when PGN metadata changes.
 - **Stage idempotence (resume rule):** Every stage checks its outputs before doing any work. selfplay: chunks `0..ceil(games/games_per_chunk)-1` complete (§6). train: `model.pt` and `train.json` exist. export: `model.onnx` exists and passes `check_contract`. match: one block file per block played, then stop at the SPRT decision or `max_games`. decide: `decision.json` exists. Partial outputs (`*.tmp`, a `.pt` without `train.json`) are deleted and redone.
+- **[Optional comparison](docs/GEN5.md)** requires a fully collected distributed generation and 50/50 sampling. An external plan fingerprints the incumbent checkpoint, replay window, held-out final self-play chunk, validation and training data. An optional `chessbot-elite-v1` manifest identifies extra PGN records for D and separate test games. Each trial produces a checkpoint, training history, summary, parity-checked ONNX model and receipt. Screening uses the benchmark book. Only explicit selection writes `selection.json` in the generation. The training stage verifies and installs that candidate before official evaluation.
+- **Training seed** for RL generation G is `(config.seed + G - 1) mod 2^64`. Independent random streams select the source and draw rows within each source. Trials share the same replay sequence even if their human pool sizes differ.
 - **Training a candidate:** Start from the best gen's `model.pt` with a fresh AdamW optimizer. Train on the **replay window**:
   - Self-play chunks from gens `max(1, G-W+1) .. G`, taking whole chunks newest-first until the total reaches `window.max_samples` (default `W = 4`, `max_samples = 1,000,000` ≈ 492 MB on disk, memmapped, never loaded into RAM).
   - Plus the `supervised/` chunks, sampled with batch fraction `window.supervised_weight[min(G-1, len-1)]` (default `[0.5, 0.3, 0.2, 0.1, 0.0]`).

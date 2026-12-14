@@ -25,6 +25,7 @@ commands:
         [--openings <file>] [--opening-offset 0] [--max-plies 300] [--batch 8]
         [--moves-out <txt>] [--ep auto|cpu|coreml|cuda] [--threads T] [--infer-batch N]
                                      paired evaluation (onnx, uniform, material, random)
+  elite-pgn <plan.json>              filtered PGN stream from pipeline/elite.py
   convert-pgn --input <pgn>|- (--out <bin> | --out-dir <dir>)
               [--chunk-samples 262144] [--max-games N] [--max-samples M] [--skip-games K]
                                      PGN games -> supervised training samples
@@ -68,6 +69,7 @@ fn main() -> Result<()> {
         Some("infer-bench") => engine::cli::infer_bench::run(&args[1..]),
         Some("match") => engine::cli::match_cmd::run(&args[1..]),
         Some("convert-pgn") => engine::cli::convert_pgn::run(&args[1..]),
+        Some("elite-pgn") => engine::cli::elite::run(&args[1..]),
         Some("selfplay") => engine::cli::selfplay::run(&args[1..]),
         Some("-h" | "--help") => {
             println!("{USAGE}");
