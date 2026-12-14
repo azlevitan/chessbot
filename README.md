@@ -9,6 +9,8 @@ and self-play, then tests each candidate against the current best model.
 - `training/` contains the model, sample loader, trainer, and ONNX exporter.
 - `pipeline/` contains bootstrap, the resumable generation loop, and match reports.
 
+[Split self-play across a Mac, Colab and Kaggle](docs/DISTRIBUTED_SELFPLAY.md)
+
 ## Run a smoke test
 
 Use a C toolchain and a recent stable Rust toolchain (`ort` requires Rust 1.92 or newer). The Python tools require Python 3.11 or newer. Commands below run from the repository root.

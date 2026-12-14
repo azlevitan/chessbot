@@ -1,5 +1,5 @@
 //! `engine selfplay [--model <onnx>|uniform] --games <N> --sims 200 --out <bin>
-//!  [--seed S] [--max-plies P] [--temp-plies T] [--no-reuse] [--ep auto|cpu|coreml] [--threads T]
+//!  [--seed S] [--max-plies P] [--temp-plies T] [--no-reuse] [--ep auto|cpu|coreml|cuda] [--threads T]
 //!  [--parallel P] [--leaf-batch K] [--infer-batch N]
 //!  [--resign-threshold -0.95] [--resign-consecutive 3] [--resign-playthrough 0.1]`
 //!

@@ -20,6 +20,7 @@ from stage_support import (
     update_threshold, valid_onnx,
 )
 from window import select_window, train_args
+from shards import verify_import
 from process_metrics import measured_run
 from analysis_selfplay import archive_selfplay, snapshot_run_selfplay
 
@@ -35,6 +36,7 @@ def _inference(cfg):
 def selfplay(run_dir, gen, cfg, state) -> None:
     run, candidate = context(run_dir, gen)
     model = incumbent(run, gen, state) / "model.onnx"
+    verify_import(candidate, model, cfg, gen)
     sp = cfg["selfplay"]
     options = {key: value for key, value in sp.items() if value is not None}
     directory = candidate / "selfplay"

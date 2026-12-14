@@ -8,6 +8,7 @@ pub enum Ep {
     Auto,
     Cpu,
     CoreMl,
+    Cuda,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +33,9 @@ impl InferOptions {
                 self.ep = match value {
                     "auto" => Ep::Auto,
                     "cpu" => Ep::Cpu,
+                    "cuda" => Ep::Cuda,
                     "coreml" => Ep::CoreMl,
-                    _ => bail!("invalid --ep {value:?}: expected auto, cpu, or coreml"),
+                    _ => bail!("invalid --ep {value:?}: expected auto, cpu, coreml, or cuda"),
                 };
             }
             "--threads" => {
@@ -59,6 +61,10 @@ impl InferOptions {
         ensure!(
             self.ep != Ep::CoreMl || cfg!(target_os = "macos"),
             "--ep coreml is only supported on macOS"
+        );
+        ensure!(
+            self.ep != Ep::Cuda || cfg!(all(feature = "cuda", target_os = "linux")),
+            "--ep cuda requires a Linux build with --features cuda"
         );
         Ok(())
     }

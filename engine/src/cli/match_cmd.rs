@@ -13,7 +13,7 @@ use crate::nn::infer_opts::InferOptions;
 const USAGE: &str = "usage: engine match --a <PLAYER> --b <PLAYER> --games <N even>
     --sims <S> --seed <X> --out <match.json>
     [--openings <file>] [--opening-offset 0] [--max-plies 300] [--batch 8]
-    [--moves-out <txt>] [--ep auto|cpu|coreml] [--threads 1] [--infer-batch N]
+    [--moves-out <txt>] [--ep auto|cpu|coreml|cuda] [--threads 1] [--infer-batch N]
 PLAYER is an ONNX path, uniform, material, or random.
 Books contain at least 50 distinct positions after 2–8 legal UCI plies.
 Use the same seed for every block. Offset counts pairs skipped in the shuffled book.

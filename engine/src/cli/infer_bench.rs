@@ -17,7 +17,7 @@ use crate::nn::{Evaluator, NetOutput};
 
 const FORMAT: &str = "chessbot-infer-bench-v1";
 const USAGE: &str = "usage: engine infer-bench --model <path.onnx>
-    [--ep cpu|coreml|auto] [--threads 1] [--batches 32,31,32,20]
+    [--ep cpu|coreml|cuda|auto] [--threads 1] [--batches 32,31,32,20]
     [--cycles 5] [--repeat 2] [--memory-pattern on|off] [--pad-to N]
     [--verify-fixed N] (compare fixed-batch inference with an exact-shape session)
 Measure exact batch shapes through one ORT session; stream JSONL measurements.
@@ -106,7 +106,7 @@ fn check_outputs(outputs: &[NetOutput], batch: usize) -> Result<()> {
 }
 
 fn ep_name(ep: Ep) -> &'static str {
-    match ep { Ep::Cpu => "cpu", Ep::CoreMl => "coreml", Ep::Auto => "auto" }
+    match ep { Ep::Cpu => "cpu", Ep::CoreMl => "coreml", Ep::Cuda => "cuda", Ep::Auto => "auto" }
 }
 
 pub fn run(args: &[String]) -> Result<()> {

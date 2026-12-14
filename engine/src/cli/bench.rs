@@ -18,7 +18,7 @@ use crate::nn::ort_infer::load_evaluator;
 use crate::nn::{Evaluator, NetOutput};
 
 const USAGE: &str = "usage: engine bench [--model <onnx>|uniform] [--sims 800]
-    [--batch 8] [--positions 6] [--ep auto|cpu|coreml] [--threads 1] [--infer-batch N]
+    [--batch 8] [--positions 6] [--ep auto|cpu|coreml|cuda] [--threads 1] [--infer-batch N]
 Search the first 1..6 fixed positions, with a fresh tree for each.
 Print one JSON line with completed simulations, evaluations and throughput.";
 
@@ -145,6 +145,7 @@ fn provider(a: &BenchArgs) -> &'static str {
     match a.infer.ep {
         Ep::Cpu => "cpu",
         Ep::CoreMl => "coreml",
+        Ep::Cuda => "cuda",
         Ep::Auto if cfg!(target_os = "macos") => "coreml",
         Ep::Auto => "cpu",
     }
