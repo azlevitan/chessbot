@@ -3,12 +3,16 @@ name = "engine"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = ["ort/api-31"]
+cuda = ["ort/cuda", "ort/api-24"]
+
 [dependencies]
 anyhow = "1"
 bytemuck = { version = "1.23", features = ["derive"] }
 cozy-chess = "=0.3.4"
 hmac-sha256 = "=1.1.15"
-ort = { version = "=2.0.0-rc.15", features = ["coreml"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "tls-native", "copy-dylibs", "coreml"] }
 rand = "=0.8.5"
 rand_distr = "=0.4.3"
 serde = { version = "1", features = ["derive"] }

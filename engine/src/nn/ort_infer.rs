@@ -12,9 +12,7 @@ use ort::value::Tensor;
 
 use super::{Evaluator, NetOutput};
 use super::fixed_batch::FixedBatchEvaluator;
-use super::infer_opts::InferOptions;
-#[cfg(target_os = "macos")]
-use super::infer_opts::Ep;
+use super::infer_opts::{Ep, InferOptions};
 use crate::encoder::move_mapper::NUM_MOVES;
 use crate::encoder::tensor_encoder::TENSOR_LEN;
 
@@ -67,6 +65,11 @@ impl OrtEvaluator {
         opts: &InferOptions,
         enabled: bool,
     ) -> Result<Self> {
+        Self::open(model_path, opts, enabled, None)
+    }
+
+    pub(crate) fn open(model_path: &Path, opts: &InferOptions, enabled: bool,
+                       profile: Option<&Path>) -> Result<Self> {
         opts.validate()?;
         let env = shared_environment()?;
         let mut builder = Session::builder(&env)
@@ -84,6 +87,19 @@ impl OrtEvaluator {
                 .with_execution_providers([CoreML::default().build()])
                 .map_err(|e| anyhow!("registering CoreML EP: {e}"))?;
         }
+        #[cfg(all(feature = "cuda", target_os = "linux"))]
+        if opts.ep == Ep::Cuda {
+            use ort::ep::{cuda::ConvAlgorithmSearch, CUDA};
+            let cuda = CUDA::default().with_device_id(0).with_tf32(false)
+                .with_conv_algorithm_search(ConvAlgorithmSearch::Heuristic)
+                .build().error_on_failure();
+            builder = builder.with_execution_providers([cuda])
+                .map_err(|e| anyhow!("registering CUDA EP (no silent fallback): {e}"))?;
+        }
+        if let Some(prefix) = profile {
+            builder = builder.with_profiling(prefix)
+                .map_err(|e| anyhow!("enabling ORT profiling: {e}"))?;
+        }
         let session = builder
             .commit_from_file(model_path)
             .map_err(|e| anyhow!("loading {}: {e}", model_path.display()))?;
@@ -95,6 +111,22 @@ impl OrtEvaluator {
             "model outputs {outputs:?}, want {POLICY_NAME:?} and {WDL_NAME:?}"
         );
         Ok(Self { session, _env: env })
+    }
+
+    /// Check actual execution of a convolution, not just EP registration.
+    pub(crate) fn verify_cuda(&mut self, width: usize) -> Result<()> {
+        let result = self.evaluate(&vec![0.0; width * TENSOR_LEN], width);
+        let path = self.session.end_profiling()?;
+        let bytes = std::fs::read(&path);
+        std::fs::remove_file(&path)?;
+        result?;
+        let events: Vec<serde_json::Value> = serde_json::from_slice(&bytes?)?;
+        ensure!(events.iter().any(|e| {
+            let args = &e["args"];
+            args["provider"] == "CUDAExecutionProvider" &&
+                args["op_name"].as_str().is_some_and(|op| op.contains("Conv"))
+        }), "ORT profile shows no CUDA convolution");
+        Ok(())
     }
 }
 
@@ -127,6 +159,7 @@ impl Evaluator for OrtEvaluator {
 /// `Some(path)` -> ONNX model with optional fixed physical batches; `None` -> uniform.
 pub fn load_evaluator(model_path: Option<&Path>, opts: &InferOptions) -> Result<Box<dyn Evaluator>> {
     opts.validate()?;
+    ensure!(model_path.is_some() || opts.ep != Ep::Cuda, "--ep cuda requires an ONNX model");
     match model_path {
         Some(path) => {
             let raw: Box<dyn Evaluator> = Box::new(

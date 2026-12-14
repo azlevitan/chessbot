@@ -80,12 +80,17 @@ fn compare(reference: &[NetOutput], candidate: &[NetOutput], batch: usize) -> Re
 }
 
 pub(super) fn run(model: &Path, opts: &InferOptions, memory_pattern: bool, width: usize) -> Result<()> {
-    let mut reference = OrtEvaluator::new_with_memory_pattern(model, opts, memory_pattern)?;
-    let raw_candidate = OrtEvaluator::new_with_memory_pattern(model, opts, memory_pattern)?;
+    let cuda = opts.ep == Ep::Cuda;
+    let mut baseline = opts.clone();
+    if cuda { baseline.ep = Ep::Cpu; }
+    let mut reference = OrtEvaluator::new_with_memory_pattern(model, &baseline, memory_pattern)?;
+    let profile = cuda.then(|| std::env::temp_dir().join(format!("chessbot-{}", rand::random::<u64>())));
+    let mut raw_candidate = OrtEvaluator::open(model, opts, memory_pattern, profile.as_deref())?;
+    if cuda { raw_candidate.verify_cuda(width)?; }
     let mut candidate = FixedBatchEvaluator::new(Box::new(raw_candidate), width)?;
     let corpus = BENCH_FENS.iter().map(|(_, fen)| from_fen(fen).map(|board| encode_planes(&board)))
         .collect::<Result<Vec<_>>>()?;
-    let requested_ep = match opts.ep { Ep::Cpu => "cpu", Ep::CoreMl => "coreml", Ep::Auto => "auto" };
+    let requested_ep = match opts.ep { Ep::Cpu => "cpu", Ep::CoreMl => "coreml", Ep::Cuda => "cuda", Ep::Auto => "auto" };
     let selected_ep = if opts.ep == Ep::Auto {
         if cfg!(target_os = "macos") { "coreml" } else { "cpu" }
     } else { requested_ep };
@@ -93,7 +98,9 @@ pub(super) fn run(model: &Path, opts: &InferOptions, memory_pattern: bool, width
     emit(&mut out, json!({
         "format": FORMAT, "kind": "session", "model": model,
         "requested_ep": requested_ep, "selected_ep": selected_ep,
-        "provider_note": "Provider selection permits CPU fallback; two temporary parity sessions.",
+        "provider_note": if cuda { "CPU reference, profiled CUDA convolution, TF32 off" }
+            else { "Provider selection permits CPU fallback; two temporary parity sessions." },
+        "cuda_verified": cuda,
         "threads": opts.threads, "memory_pattern": memory_pattern, "fixed_batch": width,
         "batches": BATCHES, "corpus": "engine::cli::bench::BENCH_FENS",
         "raw_atol": RAW_ATOL, "raw_rtol": RAW_RTOL, "prob_atol": PROB_ATOL,

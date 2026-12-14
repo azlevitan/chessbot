@@ -186,3 +186,12 @@ fn search_benchmark_and_matches_accept_explicit_fixed_batch_without_changing_the
     assert_eq!(json["format"], "chessbot-match-v2");
     assert_eq!(json["games"], 2);
 }
+
+#[test]
+fn cuda_is_explicit_and_never_claims_a_uniform_model() {
+    let mut opts = InferOptions::default();
+    opts.parse_flag("--ep", "cuda").unwrap();
+    assert_eq!(opts.ep, Ep::Cuda);
+    assert_eq!(opts.validate().is_ok(), cfg!(all(feature = "cuda", target_os = "linux")));
+    assert!(load_evaluator(None, &opts).is_err());
+}
