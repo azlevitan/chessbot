@@ -1,6 +1,8 @@
 """Freeze comparable training inputs and seal candidate artifacts outside the run."""
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 
 from config import normalize_config
@@ -75,35 +77,91 @@ def checked(work, plan, name):
     return record
 
 
+TRAINED = ("model.pt", "train_history.jsonl", "train.json")
+
+
+def training_record(folder, plan, name):
+    return dict(candidate=name, plan=signature(plan), files={f: sha(folder/f) for f in TRAINED})
+
+
+def train_pending(work, pending, plan, name):
+    run, cfg = Path(plan["run"]), plan["config"]["train"]
+    init = generation_dir(run, plan["incumbent"]) / "model.pt"
+    human = plan["human"] + (plan["extra"] if name == "D" else [])
+    blocks, ratio = plan["trials"][name]
+    print(f"Training {name}, {blocks} blocks, q_ratio={ratio}", flush=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        stage = Path(tmp) / name
+        stage.mkdir()
+        training_process("train.py", *train_args([(plan["replay"], .5), (human, .5)]),
+                         "--init", init, "--out", stage / "model.pt",
+                         "--val", run / "supervised_val", "--selfplay-val", plan["holdout"],
+                         "--seed", plan["seed"], "--q-ratio", ratio,
+                         *(["--deepen"] if blocks == 8 else []),
+                         *flags(cfg, ("steps", "batch_size", "lr", "weight_decay", "warmup_steps",
+                                      "steps_per_epoch", "device", "val_samples")))
+        summary = read_json(stage/"train.json")
+        require(summary["blocks"] == blocks, "unexpected network depth for trial")
+        summary.update(history_file="train_history.jsonl", candidate=name,
+                       q_ratio=ratio, seed=plan["seed"])
+        write_json_atomic(stage/"train.json", summary)
+        require(summary["steps"] == cfg["steps"], "training did not complete")
+        write_json_atomic(stage/"trained.json", training_record(stage, plan, name))
+        stage.rename(pending)
+    print(f"Saved {name} before export in {pending}", flush=True)
+
+
+def export_pending(work, pending, plan, name):
+    # Never give an unsuccessful export a candidate receipt or a published path.
+    record = read_json(pending / "trained.json")
+    require(record == training_record(pending, plan, name), f"{name} pending checkpoint changed")
+    source = Path(plan["run"]) / "supervised_val"
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        stage = Path(tmp) / name
+        stage.mkdir()
+        for file in TRAINED:
+            shutil.copyfile(pending/file, stage/file)
+        require(record == training_record(stage, plan, name), "checkpoint copy changed")
+        try:
+            training_process("export_onnx.py", "--checkpoint", stage/"model.pt",
+                             "--out", stage/"model.onnx", "--parity-source", source)
+        except subprocess.CalledProcessError:
+            print(f"Export failed. Retry train --candidates {name} to reuse {pending}.",
+                  file=sys.stderr, flush=True)
+            if (stage/"model.onnx").is_file():
+                with tempfile.TemporaryDirectory(dir=pending) as probe:
+                    try:
+                        training_process("trial_diagnostics.py", "--checkpoint", stage/"model.pt",
+                                         "--onnx", stage/"model.onnx", "--source", source,
+                                         "--out", Path(probe)/"parity.json")
+                        (Path(probe)/"parity.json").replace(pending/"parity.json")
+                        print(f"Diagnostic report: {pending / 'parity.json'}", flush=True)
+                    except (OSError, subprocess.CalledProcessError) as error:
+                        print(f"Could not run diagnostics: {error}", file=sys.stderr)
+            raise
+        require(record == training_record(stage, plan, name), "checkpoint changed during export")
+        write_json_atomic(stage/"receipt.json", dict(candidate=name, plan=signature(plan),
+                                                     files=artifacts(stage)))
+        stage.rename(work/name)
+    # Delete only known files after the published candidate passes verification.
+    checked(work, plan, name)
+    for file in (*TRAINED, "trained.json", "parity.json"):
+        (pending / file).unlink(missing_ok=True)
+    if not any(pending.iterdir()):
+        pending.rmdir()
+
+
 def train_one(work, plan, name):
     require(name in plan["trials"], f"candidate {name} unavailable in this plan")
     folder = work / name
     if not folder.exists():
-        run, cfg = Path(plan["run"]), plan["config"]["train"]
-        init = generation_dir(run, plan["incumbent"]) / "model.pt"
-        human = plan["human"] + (plan["extra"] if name == "D" else [])
-        blocks, ratio = plan["trials"][name]
-        print(f"Training {name}, {blocks} blocks, q_ratio={ratio}", flush=True)
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            stage = Path(tmp) / name
-            stage.mkdir()
-            training_process("train.py", *train_args([(plan["replay"], .5), (human, .5)]),
-                             "--init", init, "--out", stage / "model.pt",
-                             "--val", run / "supervised_val", "--selfplay-val", plan["holdout"],
-                             "--seed", plan["seed"], "--q-ratio", ratio,
-                             *(["--deepen"] if blocks == 8 else []),
-                             *flags(cfg, ("steps", "batch_size", "lr", "weight_decay", "warmup_steps",
-                                          "steps_per_epoch", "device", "val_samples")))
-            summary = read_json(stage/"train.json")
-            require(summary["blocks"] == blocks, "unexpected network depth for trial")
-            summary.update(history_file="train_history.jsonl", candidate=name,
-                           q_ratio=ratio, seed=plan["seed"])
-            write_json_atomic(stage/"train.json", summary)
-            training_process("export_onnx.py", "--checkpoint", stage/"model.pt",
-                             "--out", stage/"model.onnx", "--parity-source", run/"supervised_val")
-            write_json_atomic(stage/"receipt.json", dict(candidate=name, plan=signature(plan),
-                                                         files=artifacts(stage)))
-            stage.rename(folder)
+        pending = work / f"{name}.pending"
+        require(not pending.is_symlink(), "unexpected pending directory link")
+        if pending.exists():
+            print(f"Reusing {name} training, retrying export only", flush=True)
+        else:
+            train_pending(work, pending, plan, name)
+        export_pending(work, pending, plan, name)
     checked(work, plan, name)
     return read_json(folder/"train.json")
 

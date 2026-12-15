@@ -124,8 +124,8 @@ caffeinate -i "$PY" -u pipeline/experiment.py screen --run "$RUN" --work "$WORK"
 - Check `$WORK/plan.json` for 4,000 steps and batch size 512. Training uses the
   run's settings. Half the draws are human in expectation. All candidates share
   the same self-play draw sequence. Training includes ONNX export and parity.
-  Rerun the train command after interruption to reuse completed trials and
-  restart the unfinished trial. For a subset, append `--candidates A B`.
+  Rerun the train command after interruption to reuse completed trials.
+  For a subset, append `--candidates A B`. See recovery below for failed exports.
 - Read each trial's `train.json` for the two validation results, elapsed training
   time and draw counts in self-play then human order. Lower WDL Brier scores
   mean smaller probability errors. Distinct counts refer to sample rows.
@@ -134,6 +134,31 @@ caffeinate -i "$PY" -u pipeline/experiment.py screen --run "$RUN" --work "$WORK"
   the scoring side. Inspect `BA-40.json`, `CB-40.json` and `DB-40.json`.
   These are noisy estimates. Check inference cost before favouring a deeper
   model. Equal-time testing and repeat training seeds remain separate work.
+
+### Recover a failed trial export
+
+Each completed training run saves its checkpoint, history, summary and
+checksums under `$WORK/B.pending` (substitute the trial letter). A retry of
+the same train command verifies the frozen plan and files and skips directly
+to export. If training itself was interrupted or an older runner removed its
+temporary checkpoint, that candidate must train again. Keep existing
+receipts and `plan.json` unchanged.
+
+```bash
+caffeinate -i "$PY" -u pipeline/experiment.py train --run "$RUN" --work "$WORK" --candidates B
+```
+
+If an exported graph fails verification, look for `$WORK/B.pending/parity.json`.
+The diagnostic compares both heads on the seeded random batches and held-out
+positions. It also compares PyTorch and ONNX Runtime to CPU float64 PyTorch
+and checks ONNX Runtime with graph optimizations off. A diagnostic cannot
+approve an export. If the failure repeats, inspect these results before
+retrying. Screening and selection still require a complete passing export.
+Only a successful export publishes `$WORK/B` and removes the pending files.
+
+Plans created at `a19b4a0` can resume on its direct recovery update. This
+checks the commit relationship, changed paths and all other frozen fields.
+The original plan signature remains in use for all four trials.
 
 ## 5. Choose one challenger
 

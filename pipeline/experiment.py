@@ -12,7 +12,7 @@ from loop import validate_state
 from loop_lock import LoopLockError, run_lock
 import paired
 import pairing
-from run_layout import ENGINE_BIN, ENGINE_DIR, read_json, read_run_json, write_json_atomic
+from run_layout import ENGINE_BIN, ENGINE_DIR, REPO_ROOT, read_json, read_run_json, write_json_atomic
 from shards import require
 from stage_support import flags
 from stages import _inference
@@ -55,6 +55,26 @@ def screen(engine, work, plan, match, games):
           "Screen only. No promotion decision.")
 
 
+def verify_plan(plan, fresh):
+    if fresh == plan:
+        return
+    # Existing Gen 5 receipts sign the original plan including the Git revision.
+    # Allow only the direct export-recovery update and compare every other field.
+    base = "a19b4a04ef21c606e1ad68602d0069a292cf08aa"
+    require(plan["revision"] == base and fresh == dict(plan, revision=fresh["revision"]),
+            "comparison inputs changed")
+    parents = subprocess.check_output(["git", "show", "-s", "--format=%P", fresh["revision"]],
+                                      cwd=REPO_ROOT, text=True).strip()
+    require(parents == base, "unexpected revision after comparison freeze")
+    paths = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", base, fresh["revision"]],
+        cwd=REPO_ROOT, text=True)
+    allowed = {"pipeline/candidates.py", "pipeline/experiment.py", "training/trial_diagnostics.py",
+               "pipeline/tests/test_trial_recovery.py", "docs/GEN5.md"}
+    require(set(paths.strip("\0").split("\0")) <= allowed, "comparison source changed")
+    print("Resuming original plan with export recovery. All frozen inputs verified.", flush=True)
+
+
 def compare(args):
     run, work = args.run.resolve(), args.work.resolve()
     require(not work.is_relative_to(run), "use a comparison directory outside the run")
@@ -73,7 +93,7 @@ def compare(args):
         return
     plan = read_json(path)
     pool = Path(plan["pool"]) if plan["pool"] else None
-    require(candidates.freeze(run, state, pool) == plan, "comparison inputs changed")
+    verify_plan(plan, candidates.freeze(run, state, pool))
     if args.action == "train":
         for name in args.candidates or plan["trials"]:
             row = candidates.train_one(work, plan, name)
