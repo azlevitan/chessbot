@@ -1,27 +1,31 @@
 # Run self-play on a Mac, Colab and Kaggle
 
-The Mac owns the run and all training, export, evaluation and promotion decisions.
+The Mac owns the run, training, export and final promotion decisions.
+Gen 5 also used a [separate Kaggle match job](gen5-promotion/README.md).
+Keep those files separate from the self-play ZIPs.
 Each worker plays whole games against itself with the same incumbent network.
 The only transfers are a private input ZIP and a cumulative results ZIP per remote
 worker. No public dataset, repository token, shared filesystem or network service
 is needed. GPU access, session duration and speed vary by host.
 
-The commands below target an unstarted Generation 4 after Generation 3 was
-rejected. Start in the repository on the Mac with the existing virtual environment.
+The commands below illustrate the **historical Gen 4 run** after Gen 3 was
+rejected. For the current run [check the handoff](HANDOFF.md) first.
+For a multi-trial comparison use [the Gen 5 instructions](GEN5.md#3-generate-and-collect-self-play-once)
+and stop after full collection, before `loop.py`.
+Start in the repository on the Mac with the existing virtual environment.
 Run each step only after the previous command succeeds. Leave `pipeline/loop.py`
 stopped until the import succeeds.
 
 ## 1. Prepare one job on the Mac
 
-First fetch the code and build the normal Mac engine.
+Start from a clean published checkout with the worker code. The original
+Gen 4 job used `c404bbd`. Later jobs should use their own published revision.
 
 ```bash
-git fetch origin
-git switch --track origin/codex/distributed-selfplay
+git rev-parse HEAD
 cargo build --release --locked --manifest-path engine/Cargo.toml
 ```
 
-If you already have the local branch, use `git switch codex/distributed-selfplay`.
 Keep the same checkout and engine until you finish the job. Set the paths below
 again if you open a new Terminal.
 
@@ -104,6 +108,11 @@ convolution on CUDA and compares both output heads against CPU. Some operators
 can still run on CPU. TF32 is off. A failed check stops the notebook worker.
 Do not relax tolerances or change the Mac's model.
 
+If Git cannot resolve `github.com`, check the notebook's Internet setting
+and DNS. If `nvidia-smi -L` fails, check GPU allocation separately. A working
+Internet connection alone does not allocate an accelerator. In a committed
+Kaggle run, open the completed version's **Output** tab to download results.
+
 The results ZIP on each host grows after every completed chunk. **A runtime
 reset can erase the entire local disk.** Download interim copies during long
 runs. Interrupting midway through a chunk loses that chunk's progress. Keep the
@@ -123,7 +132,8 @@ the Mac ZIP. Preview the import.
 
 Expect `Verified 24/24 chunks. Missing: []` and a supervised weight of `0.5`.
 If any are missing, see recovery below. Apply once, then start the generation
-loop **only if the import succeeded**.
+loop **only for an ordinary single-candidate generation** after a successful
+import. The partial recovery below cannot feed a frozen comparison.
 
 ```bash
 "$PY" pipeline/distribute.py collect --job "$JOB" --run "$RUN" \
@@ -138,8 +148,9 @@ directory. The loop checks the incumbent and imported files before reuse,
 updates the resignation threshold once, trains from Generation 2, exports and
 plays the usual match. The 200-game cap is unchanged. The 50/50 recommendation
 refers to sampled positions over the entire replay window and supervised source.
-The [Generation 5 experiments](../ROADMAP.md#generation-5-experiments) call for
-setting that weight again when preparing the next training comparison.
+The [Generation 5 experiments](../ROADMAP.md#generation-5-experiments) set
+that weight again at collection. It must be specified anew for Gen 6 if
+the comparison retains 50/50.
 
 ```bash
 "$PY" -m json.tool "$RUN/gens/gen_0004/decision.json"
@@ -173,8 +184,9 @@ caffeinate -i "$PY" -u pipeline/loop.py \
   job folder and preview again. `--fill-local` never bypasses validation.
 - **Stale plan, model or run** — check the branch, job folder, run and generation.
   Do not force an import, overwrite a generation, or edit the plan.
-- **Interrupted after import** — resume only `pipeline/loop.py` with the same
-  arguments. No second import is needed.
+- **Interrupted after import** — no second import is needed. Resume the
+  loop for ordinary training. For a comparison, check its plan, trials,
+  selection and any external match results before starting the loop.
 
 ## Linux build details
 

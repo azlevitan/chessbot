@@ -9,6 +9,10 @@ and self-play, then tests each candidate against the current best model.
 - `training/` contains the model, sample loader, trainer, and ONNX exporter.
 - `pipeline/` contains bootstrap, the resumable generation loop, and match reports.
 
+**Continuing the existing run?** [Start with the Codex handoff](docs/HANDOFF.md)
+before changing the checkout or starting the loop.
+[Results through Gen 5](docs/TRAINING_RESULTS.md) · [Gen 6 proposal](ROADMAP.md#generation-6-experiment)
+
 [Split self-play across a Mac, Colab and Kaggle](docs/DISTRIBUTED_SELFPLAY.md)
 
 ## Run a smoke test
@@ -79,11 +83,15 @@ Use a new run directory when changing bootstrap training flags, and a fresh outp
   held-out human positions after 30,000 training steps. It scored 1.0 in each
   20-game match against the random and material baselines at 200 simulations
   per move. [Results and provenance](training/GENERATION_0_RESULTS.json)
-- The [Generation 5 plan](ROADMAP.md#generation-5-experiments) compares a
-  larger human dataset, different search-value weights and a deeper network.
-  [Import Elite ZIPs and run the comparison](docs/GEN5.md).
-  [Longer-term experiments](ROADMAP.md#longer-term-training-plan) add selected
-  Stockfish analysis to human games and self-play.
+- Distributed CUDA self-play on Colab and Kaggle supplied games for
+  Generations 4 and 5. The Mac retains the run and trains the networks.
+  [Gen 5 runbook](docs/GEN5.md)
+- Candidate D (6 × 64, 16M human positions, 50/50 sampling, Q weight 0.10)
+  scored **73.125% in 80 games** against Gen 4 on Kaggle. The Mac import
+  preview accepted D. Local publication is still unconfirmed. The next
+  proposed comparison varies training duration from 4,000 to 12,000 steps.
+  [Longer-term experiments](ROADMAP.md#longer-term-training-plan) include
+  targeted Stockfish analysis, exploration and GPU batching.
 - UCI supports synchronous `go nodes` and `go movetime`. Game-clock
   management, interruptible search, and Stockfish calibration are planned.
   [UCI roadmap](ROADMAP.md#phase-10-play-strength-and-uci)

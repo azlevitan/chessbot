@@ -20,10 +20,11 @@ Castling uses the king's destination square, as in standard UCI. Search applies
 softmax only to the legal moves in the current position.
 [Move indexing](../SPEC.md#1-canonical-perspective--move-indexing-4168-action-space)
 
-The model is a six-block, 64-channel squeeze-and-excitation ResNet. Its policy
-head predicts move logits. Its value head predicts loss, draw, and win logits
+The baseline is a six-block, 64-channel squeeze-and-excitation ResNet.
+The checkpoint can also describe the eight-block trial. Both networks have
+a policy head for move logits and a value head for loss, draw, and win logits
 from the side to move's perspective. Search uses `P(win) - P(loss)` as the
-scalar value. The final policy layer accounts for about 95% of the model's
+scalar value. In the baseline, the final policy layer accounts for about 95% of the model's
 9 million parameters. [Model and ONNX contract](../SPEC.md#4-neural-network--onnx-contract)
 
 ### Search
@@ -70,14 +71,17 @@ Contract tests compare the Rust encoder and Python reader with an independent
 1. Bootstrap converts a PGN into separate training and validation chunks and
    uses them to train Generation 0. The initial network trains on played-move
    and game-result labels.
-2. The incumbent generates the next round of self-play. Training starts
-   from its checkpoint and samples recent self-play chunks and a decreasing
-   share of supervised data. Candidate training blends the game-result target
-   with a target derived from search values.
+2. The incumbent generates the next round of self-play locally or on
+   [distributed workers](DISTRIBUTED_SELFPLAY.md). Training starts from
+   its checkpoint and samples recent replay plus a configurable supervised
+   share. An optional [comparison](GEN5.md) trains several candidates on
+   one frozen import, holds out whole games and selects one export. Candidate
+   training blends the game result with a target derived from search values.
 3. The exporter writes a dynamic-batch ONNX model and checks both output heads
    against CPU PyTorch on seeded stress inputs and held-out positions. Rust
    loads the exported model through ONNX Runtime. On macOS it can request CoreML
-   with CPU fallback.
+   with CPU fallback. Linux notebook workers verify CUDA execution and
+   CPU parity before using a model.
 4. The candidate and incumbent play opening pairs with colors swapped. The
    promotion test compares the running results to 0 and +40 relative Elo by
    default. The loop runs baseline matches for promotions, prunes old artifacts,
@@ -97,3 +101,6 @@ individual promotion match, with the incumbent's Elo treated as fixed.
 | PGN conversion, self-play, and UCI | [convert_pgn.rs](../engine/src/cli/convert_pgn.rs), [driver.rs](../engine/src/selfplay/driver.rs), [uci_loop.rs](../engine/src/uci/uci_loop.rs) |
 | Samples, network, and export | [chunk_dataset.py](../training/data/chunk_dataset.py), [net.py](../training/models/net.py), [export_onnx.py](../training/export_onnx.py) |
 | Bootstrap, generations, and reports | [bootstrap.py](../pipeline/bootstrap.py), [loop.py](../pipeline/loop.py), [report.py](../pipeline/report.py) |
+| Distributed workers and imports | [distribute.py](../pipeline/distribute.py), [shards.py](../pipeline/shards.py), [shard_worker.py](../pipeline/shard_worker.py), [notebook_gpu.py](../pipeline/notebook_gpu.py) |
+| Elite games and trials | [elite.py](../pipeline/elite.py), [experiment.py](../pipeline/experiment.py), [candidates.py](../pipeline/candidates.py), [screen_only.py](../pipeline/screen_only.py) |
+| Evaluation and promotion | [evaluate.py](../pipeline/evaluate.py), [pairing.py](../pipeline/pairing.py), [paired.py](../pipeline/paired.py), [stages.py](../pipeline/stages.py) |

@@ -1,5 +1,9 @@
 # Generation 5 on the Mac
 
+**Historical runbook.** All four trials already trained and D played Gen 4
+on Kaggle. [Resume the existing run](HANDOFF.md) or [review the results](TRAINING_RESULTS.md).
+Use the following steps only to reproduce the experiment in a fresh run.
+
 Run these commands from the repository root with Generation 4 finished and the
 loop stopped. The [four trials](../ROADMAP.md#compare-four-candidates) use the
 same incumbent and one set of self-play games. Only D uses extra human games.
@@ -72,11 +76,10 @@ caffeinate -i "$PY" -u pipeline/elite.py --run "$RUN" --zips "$ZIPS" --out "$POO
 ## 3. Generate and collect self-play once
 
 The notebooks fetch a commit from GitHub. Use a published, unmodified
-revision for this entire step. If the training branch is only available
-locally, use the published baseline for this step with
-`git switch --detach 910bef11e37494b5e77b053a927a2e527d68af3c`.
-Rebuild the engine after switching. Preserve local work and stop on any Git
-conflict.
+revision throughout preparation and collection. The Gen 5 training plan
+was frozen on `a19b4a0`. Check the separate `$JOB/plan.json` for the
+self-play revision. For a fresh reproduction use one compatible published
+revision with recovery and diagnostics from the start.
 
 ```bash
 cargo build --release --locked --manifest-path engine/Cargo.toml
@@ -105,9 +108,8 @@ requires all assigned chunks. The weight applies only to this generation.
 "$PY" pipeline/distribute.py collect --job "$JOB" --run "$RUN" --supervised-weight 0.5 --apply
 ```
 
-**Stop before running loop.py.** If you switched to the published baseline,
-return with `git switch codex/gen5-training` and rebuild the release engine.
-Stay on the same training commit from planning through selection.
+**Stop before running loop.py.** Stay on the same training commit from
+planning through selection. The historical recovery exceptions are below.
 
 ## 4. Compare A, B, C and D
 
@@ -157,7 +159,7 @@ retrying. Ordinary screening and selection still require a complete passing expo
 Only a successful export publishes `$WORK/B` and removes the pending files.
 
 Plans created at `a19b4a0` can resume on the recovery update `e92bd70`
-and its direct diagnostic-screening update. The latter also accepts plans from
+and its direct diagnostic-screening update `a9ea98d`. The latter also accepts plans from
 `e92bd70`. The runner verifies commit relationships, changed paths and all
 other frozen fields. Original receipts retain their plan signature.
 
@@ -205,10 +207,20 @@ records one selection in the generation. Keep the work directory in place.
 "$PY" pipeline/experiment.py select --run "$RUN" --work "$WORK" --candidate "${PICK:?Set PICK to A, B, C or D}"
 ```
 
-After confirming the selection, run the official evaluation.
+After confirming the preview, record the selection once.
 
 ```bash
 "$PY" pipeline/experiment.py select --run "$RUN" --work "$WORK" --candidate "$PICK" --apply
+```
+
+For the real Gen 5 run, D passed normal export and was selected. B remained
+ineligible. At this point the owner ran the [Kaggle promotion job](gen5-promotion/README.md).
+**Import remote games before starting the loop** to avoid replaying the
+match. Follow the [handoff](HANDOFF.md) for that path.
+
+For an entirely local evaluation in a fresh reproduction, run
+
+```bash
 caffeinate -i "$PY" -u pipeline/loop.py --run "$RUN" --engine "$ENGINE" --until-gen 5
 ```
 

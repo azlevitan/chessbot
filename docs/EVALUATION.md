@@ -2,6 +2,14 @@
 
 A default promotion match now uses up to **100 distinct positions and 200 games**, with a decision after every 40 games. The candidate plays each opening once with White and once with Black. The 500-position promotion book supports up to 1,000 games in one evaluation. The seed varies by generation, so later generations may revisit a position.
 
+## Generation 5 on Kaggle
+
+The [one-off Kaggle procedure](gen5-promotion/README.md) played both models
+on CUDA and returned paired blocks for local validation. [Check the Mac
+state](HANDOFF.md) before applying the results. The cap migration below was
+already completed ahead of Gen 3. The standard Gen 5 self-play notebooks
+do not run promotion matches.
+
 ## Use the new evaluator on an existing run
 
 Run these commands from the repository root. Finish any active v1 evaluation and its anchors on the original code first. The new evaluator rejects incompatible blocks to preserve the evidence already on disk.

@@ -1,0 +1,67 @@
+if not __debug__: raise RuntimeError("Please run without -O")
+import json, sys, tempfile, os
+from pathlib import Path
+from types import SimpleNamespace
+import candidates, evaluate, stages, shards
+from run_layout import read_json, write_json_atomic
+from loop_lock import run_lock
+
+run = Path("data_store/runs/main").resolve()
+work = Path.home()/"ChessbotData/gen5-trials"
+folder = work/"promotion"
+g = run/"gens/gen_0005"
+with run_lock(run):
+    s = read_json(run/"run.json")
+    assert (s["current_gen"],s["best_gen"],s["stage"]) == (5,4,"selfplay")
+    assert not any((g/p).exists() for p in ("match","anchors","decision.json","model.onnx"))
+    plan = read_json(work/"plan.json")
+    d = candidates.checked(work,plan,"D")
+    assert read_json(g/"selection.json") == dict(work=str(work),**d)
+    a,b = work/"D/model.onnx",run/"gens/gen_0004/model.onnx"
+    cfg = candidates.normalize_config(s["config"])
+    assert cfg == plan["config"] and plan["run"] == str(run)
+    shards.verify_import(g,b,cfg,5)
+    opts = {**cfg["match"],**stages._inference(cfg),"ep":"cuda","seed_base":5000000}
+    assert shards.revision()=="a9ea98d75332f8aaee81e8ef88e4491f472fd876", "Expected Gen 5 screening checkout a9ea98d"
+    assert opts["infer_batch"]==32 and opts["max_games"]==200 and opts["block_games"]==40 and opts["sims"]==200, "Unexpected Gen 5 match settings"
+    job = dict(opts=opts, anchors=cfg["anchors"]["games"], revision=shards.revision(),
+               models=[candidates.sha(a),candidates.sha(b)])
+    if len(sys.argv)==1:
+        folder.mkdir(exist_ok=True)
+        for path,name in zip([a,b],["D.onnx","G4.onnx"]):
+            candidates.shutil.copyfile(path,folder/name)
+        write_json_atomic(folder/"gen5-job.json",job)
+        print("Upload the three files in",folder)
+    else:
+        result=read_json(sys.argv[1])
+        assert result["job"]==job and result["verified"]==job["models"]
+        with tempfile.TemporaryDirectory(dir=g) as tmp:
+            root=Path(tmp)
+            args=SimpleNamespace(**opts,a="D.onnx",b="G4.onnx",engine="/usr/bin/false",
+                                 out_dir=root/"match",decision=root/"decision.json")
+            blocks=result["blocks"]
+            assert 1 <= len(blocks) <= 5, "Expected 1 to 5 complete blocks"
+            print("Kaggle match seconds",result["match_secs"])
+            for i,r in enumerate(blocks):
+                write_json_atomic(args.out_dir/f"block_{i:02}.json",r)
+            decision=evaluate.evaluate(args)
+            assert sum(r["games"] for r in blocks)==decision["games"]
+            print(decision)
+            def save(r,path,opponent):
+                write_json_atomic(path,dict(r,a=str(g/"model.onnx"),b=opponent))
+            for i,r in enumerate(blocks):
+                save(r,args.out_dir/f"block_{i:02}.json",str(b))
+            if decision["promoted"]:
+                for player in ("random","material"):
+                    path=root/"anchors"/f"vs_{player}.json"
+                    args.b=player
+                    write_json_atomic(path,result[player])
+                    evaluate._read_block(path,args,0,job["anchors"])
+                    save(result[player],path,player)
+            if "--apply" in sys.argv:
+                if decision["promoted"]:
+                    (root/"anchors").rename(g/"anchors")
+                (root/"match").rename(g/"match")
+                print("Imported. Resume loop.py now.")
+            else:
+                print("Preview only.")

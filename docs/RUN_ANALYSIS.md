@@ -13,6 +13,20 @@ Pipeline verification tests use temporary runs with the `ci_tiny.json` preset. I
 
 The HTML charts show training objective, fixed training-probe and held-out policy/WDL losses, policy accuracy, held-out WDL Brier score, generation validation, baseline match scores, candidate Elo with confidence intervals, the promoted ladder, SPRT progress, self-play outcomes, durations, and measured process memory. Hover over points for their values. Missing measurements remain unavailable rather than becoming zero.
 
+## Distributed and trial measurements
+
+For [Gen 5](TRAINING_RESULTS.md), the local loop can measure verification
+and installation while most computation happened elsewhere. Treat missing
+stage durations as unknown. Use these sources for the original work.
+
+| Question | Source |
+| --- | --- |
+| Which host played which games? | `gens/gen_0005/distributed.json` has worker names, per-chunk provider, start and duration. Worker names track ownership and can survive a host migration. |
+| How long did self-play take? | Estimate the interval from earliest chunk start to latest finish across synchronized hosts. Report summed GPU time separately. Include setup and transfer overhead when timing a complete generation. |
+| Which network and training data actually ran? | Follow `selection.json` to the external plan and trial receipt. Inspect the selected `train.json`, `train_history.jsonl`, source weights and draw counts. The saved run config can differ from that trial. |
+| Where are the other trials? | In `~/ChessbotData/gen5-trials/`, including `B.pending` and the isolated diagnostic screens. The normal generation CSVs do not cover all four candidates. |
+| How long did promotion take? | The private `gen5-result.json` records `match_secs` before anchors. The local match stage validates the cached blocks. Its configured provider does not identify where those games ran. |
+
 ## Plot-ready tables
 
 | File | One row represents | Useful plots |

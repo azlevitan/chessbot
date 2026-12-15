@@ -1,90 +1,135 @@
 # Roadmap
 
-The next priority is to improve **playing strength per hour**. Use
-[distributed self-play](docs/DISTRIBUTED_SELFPLAY.md) to generate games once,
-then compare candidates trained from the same checkpoint. The
-[longer-term plan](#longer-term-training-plan) adds targeted Stockfish
-analysis to human games and self-play. The eight-hour
-[M1 milestone](#m1-milestones) remains a local benchmark. Work on
-[UCI time controls](#phase-10-play-strength-and-uci) can proceed independently.
+The priority is **playing strength per hour while keeping the laptop
+available**. [Check the Mac run first](docs/HANDOFF.md). Generation 5
+candidate D won the Kaggle match. Local publication still needs confirmation.
+The eight-hour [M1 target](#m1-milestones) remains a separate benchmark.
+
+## Generation 6 experiment
+
+**Proposed, pending Gen 5 verification and implementation.** If the Mac
+confirms D as champion, test whether more training on the same data improves
+play enough to justify the extra time. D sampled about 6.2% of the 16M
+human rows. Replay saw much heavier reuse, so watch for overfitting there.
+
+| Proposed trial | Updates | Positions at batch 512 | Expected human draws | Estimated training time |
+| --- | ---: | ---: | ---: | ---: |
+| D settings (control) | 4,000 | 2,048,000 | 1,024,000 | 13 min |
+| Double | 8,000 | 4,096,000 | 2,048,000 | 26 min |
+| Triple | 12,000 | 6,144,000 | 3,072,000 | 39 min |
+
+Times extrapolate from D's 785 seconds on the Mac and exclude export and
+matches. Draws include repeats. Start each run independently from the same
+Gen 5 checkpoint with fresh AdamW state. Use **6 × 64, Q weight 0.10,
+50% human positions from the combined 16,000,075 rows and 50% replay**.
+Check the Gen 5 optimizer settings in `$WORK/plan.json` before freezing them.
+The preset uses a peak learning rate of 0.001, weight decay 0.0001, 100
+warmup updates and a cosine decay to 0.0001. Stretch the cosine schedule to
+each budget after the same warmup and record this choice. Comparing the first
+4,000 updates of a 12,000-step schedule would change the control.
+
+### Implementation order
+
+1. **Make the comparison reproducible.** Extend [candidates.py](pipeline/candidates.py)
+   and [experiment.py](pipeline/experiment.py) with an explicit, versioned
+   recipe for each trial. Today A–D share one step count and only D sees
+   the extra pool. Freeze steps, architecture, Q weight, source fingerprints,
+   holdouts, seed and optimizer schedule in the plan and receipts. Preserve
+   old signatures and pending recovery. Update selection and installation
+   checks for the new recipes. Test that changing any frozen field blocks
+   reuse. Keep export parity strict.
+2. **Keep promotion off the laptop.** Generalize the [Kaggle prototype](docs/gen5-promotion/README.md)
+   into a supported prepare, worker, preview and import flow. Use the
+   selected and incumbent model hashes, job revision, book digest, seed,
+   inference settings and exact paired schedule. Require GPU verification
+   for both models. Save completed blocks and timing for recovery. Verify
+   block order, first stopping decision and any anchors locally. Reject
+   stale, incomplete, extra or conflicting results before publishing. Test
+   interruption and repeat imports. Keep the Mac loop in charge of the ladder.
+3. **Publish a tested worker revision before preparing jobs.** The notebooks
+   fetch their exact commit. Keep it fixed through collection and selection.
+   Use new external directories such as `gen6-distributed` and `gen6-trials`.
+   Generate one shared set of 1,200 games at 400 simulations. Use the
+   [Gen 5 split](docs/GEN5.md#3-generate-and-collect-self-play-once) if
+   the Mac is available, or alternate `--workers colab kaggle` for 12 chunks
+   each if both GPUs are available and the Mac is busy. Recheck GPU quotas.
+4. **Collect all 24 chunks with `--supervised-weight 0.5`**, first previewing,
+   then applying. No local fill for a comparison. Stop before ordinary
+   `loop.py`. The override is generation-specific. Ordinary training reads
+   the saved Q weight (previously 0.30), the original human directory and
+   the saved schedule, whose default fallback is zero human draws. Installing
+   D leaves these training settings unchanged.
+5. **Freeze a new comparison.** Use training seed 5 if the run seed is still
+   zero, identical source streams, a four-generation window and one common
+   held-out final chunk of 50 whole games. Exclude the 1,000 Elite test games.
+   Record the step-zero baseline, distinct draws, policy loss/top-1, WDL
+   loss/Brier on both holdouts, time and memory. Confirm that longer runs
+   share the control's sample prefix. The current trainer records final
+   self-play validation. Add a comparable initial measurement for that probe.
+6. **Choose one challenger.** Screen each longer run against the control
+   on the same colour-swapped benchmark openings at 200 simulations. Check
+   calibration and cost alongside play. Repeat uncertain differences with
+   fresh seeds. Prefer the shorter budget when the gain is unclear. Send
+   one eligible model to the separate promotion book against the verified
+   incumbent. Keep the 40-game blocks, 200-game cap and 0 vs +40 Elo SPRT.
+   Report wall time including setup and transfers, GPU-hours separately,
+   and the change in playing strength. Avoid adding concurrent worker times.
+
+The proposed recipe and general remote promotion interface have **no CLI
+yet**. A future implementation should add tests alongside
+`test_elite.py`, `test_trial_recovery.py`, `test_screen_only.py`,
+`test_distribute.py`, `test_paired.py` and `test_evaluate.py` in
+[pipeline/tests](pipeline/tests). Keep the shared encoding and M1 memory
+constraints in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Generation 5 experiments
 
-Use the [Generation 5 runbook](docs/GEN5.md) to preview monthly Elite ZIPs,
-build a separate pool, and train four candidates from the same incumbent.
-The comparison is opt-in. After collecting all distributed chunks, run
-`experiment.py plan` before starting the normal loop. Select one challenger
-for the official promotion match.
+[Results and history](docs/TRAINING_RESULTS.md) · [Original runbook](docs/GEN5.md)
 
 ### Expand the human training pool
 
-- [ ] Expand the [original 4,194,402 records](training/GENERATION_0_RESULTS.json)
-  to **16 million human training positions** in total. Convert additional
-  games separately and preserve the original pool and `supervised_val/`.
-  Record source, licence, date range, filters, game counts, position counts and
-  checksums in a manifest.
-- [ ] Use [Lichess games](https://database.lichess.org/) with both players
-  rated 2200+ and licensed master collections. Prefer slower games with
-  increment. Exclude variants, bullet, aborted games and clear disconnects.
-  Deduplicate whole games against the original pool and holdouts before
-  conversion. Reserve an independent test set for occasional final checks.
-- [ ] Aim for 50% strong rapid/classical games, 25% master tournament
-  games, 15% high-rated blitz and 10% games selected for endgame coverage.
-  Count each game in one group and measure the resulting position mix and
-  opening repetition. Adjust these targets to the available games.
-- [ ] Check disk space and training throughput on the 8 GB M1. At 492 bytes
-  per record, 16 million positions take 7.87 GB before PGNs, checkpoints and
-  replay. Consider 32–64 million only if the larger pool improves playing
-  strength and storage allows it. The default run budget is 20 GB.
+- [x] Add 11,805,673 training positions from four monthly Lichess Elite
+  archives to the original 4,194,402. Preserve the original validation set,
+  deduplicate whole games and reserve 1,000 additional games for final audits.
+  Keep source details, filters, counts and checksums in the external manifest.
+- [ ] Verify licence terms before redistribution. The existing expansion
+  uses Elite games. For future curation aim for 50% strong rapid/classical,
+  25% licensed master tournament, 15% high-rated blitz and 10% selected
+  endgames. Assign each game to one group and measure actual position mix
+  and opening repetition.
+- [ ] Compare a 4.2M subset matched to the expanded pool's composition with
+  the full 16M to separate size from game selection. At 492 bytes per row
+  the full training data takes 7.87 GB before PGNs and metadata. Only try
+  32–64M after measuring benefit and free space. The loop's 20 GB budget
+  excludes the external pool and trials.
 
 ### Compare four candidates
 
-Generate 1,200 self-play games at 400 simulations per move. Reserve whole
-games for validation and freeze the remaining replay window for all four
-candidates. Use `--supervised-weight 0.5` at collection for **50% human and
-50% self-play by sampled position**. The Generation 4 override expires and the
-[default schedule](pipeline/configs/m1_overnight.json) reaches zero human
-weight in Generation 5.
+All four trained from Gen 4 with the same 4,000 × 512 schedule, seed 4,
+50/50 sampling, replay sequence and held-out chunk. The last Gen 5
+self-play chunk was reserved for validation. Networks used 64 channels.
 
-| Candidate | Blocks × channels | Human pool | `q_ratio` | Comparison |
+| Trial | Blocks | Human pool | Q weight | Question and outcome |
 | --- | ---: | ---: | ---: | --- |
-| A | 6 × 64 | 4.2M | 0.30 | Current training settings at 50/50 |
-| B | 6 × 64 | 4.2M | 0.10 | A vs B tests how much weight to give search values |
-| C | 8 × 64 | 4.2M | 0.10 | B vs C tests added depth |
-| D | 6 × 64 | 16M | 0.10 | B vs D tests the expanded human pool |
-
-- [x] Share a reproducible generation seed across candidates and retries.
-  Keep the self-play sequence fixed as the human pool changes. Log distinct
-  records sampled per source in each trial.
-- [ ] Measure overlap with earlier generations. Generations 1–3 reused seed 0.
-- [ ] Use the same learning-rate schedule and 4,000 updates of 512 positions.
-  This draws about 1.024 million human samples per candidate. If D looks
-  promising, test longer training separately and compare against a 4.2M
-  subset matched to the new pool's composition to isolate the effect of size.
-- [ ] For B, test whether reducing the search contribution improves win/draw/loss
-  calibration. The [current loss](training/losses.py) assigns all the search
-  component to a draw at Q = 0. An even score can also reflect equal chances
-  of winning and losing.
-- [x] For C, save the architecture in the checkpoint and initialize two extra
-  residual blocks as identity mappings. Verify both output heads against the
-  incumbent before training.
-- [ ] Check ONNX parity and throughput on the target devices.
+| A | 6 | 4.2M | 0.30 | Original control, eligible |
+| B | 6 | 4.2M | 0.10 | Lower search weight, diagnostic only after a synthetic parity failure |
+| C | 8 | 4.2M | 0.10 | Two extra identity-initialized blocks, inconclusive gain at higher cost |
+| D | 6 | 16M | 0.10 | Expanded human pool, eligible and selected |
 
 ### Select a challenger
 
-1. Compare policy accuracy and win/draw/loss calibration on held-out human
-   games and whole self-play games excluded from training. Record throughput,
-   memory and [training diagnostics](docs/RUN_ANALYSIS.md).
-2. Play both colours from the same [benchmark openings](engine/data/benchmark.txt).
-   Compare at equal simulations and run a separate equal-time comparison for
-   different network sizes. Report Elo estimates and 95% intervals. Repeat
-   close comparisons with fresh training seeds before drawing conclusions.
-3. Send one challenger to the [paired promotion match](docs/EVALUATION.md)
-   against the incumbent on separate openings. Keep 200 simulations per move,
-   40-game blocks and the 200-game cap. Only this match can update the ladder.
-4. Track strength against a fixed reference over successive generations.
-   Include self-play, data preparation, training, export and evaluation in
-   elapsed time. Count overlapping worker time once and report GPU-hours separately.
+- [x] Screen B–A, C–B and D–B on 40 games each using the benchmark book.
+  D scored 65% against B and had the lowest human validation loss. The
+  opt-in diagnostic did not authorize B for promotion.
+- [x] Run D against Gen 4 on Kaggle and validate the returned games in
+  preview. D scored 73.125% in 80 games with LLR +3.812.
+- [ ] [Confirm import and publication](docs/HANDOFF.md) on the Mac.
+- [ ] Measure training overlap across generations (G1–3 reused seed 0),
+  compare depth at equal wall time and repeat close screens with fresh seeds.
+  Check whether reducing Q weighting improves outcome calibration. At Q = 0
+  the [loss](training/losses.py) assigns the search component to a draw,
+  though balanced winning and losing chances can also yield a zero value.
+  Keep these questions separate from the Gen 6 training-budget comparison.
 
 ## Longer-term training plan
 
@@ -106,6 +151,10 @@ Keep the total training budget fixed for the first comparison.
 
 ### Further self-play experiments
 
+- [ ] Revisit an 8 × 64 challenger using the winning training budget and
+  the same expanded pool as its 6 × 64 control. Compare predictions, GPU
+  self-play speed and playing strength at equal simulations and equal time.
+  Retain the smaller model if added depth costs more search than it gains.
 - [ ] Refill finished game slots promptly on GPU workers. Measure real
   positions per batch and games per hour while preserving game seeds, output
   order and resumable chunks.
@@ -117,7 +166,7 @@ Keep the total training budget fixed for the first comparison.
   supervision for all positions. Compare strength at equal elapsed time.
 - [ ] If evaluation limits throughput, distribute colour-swapped opening
   pairs and process completed blocks in order so stopping decisions stay
-  reproducible.
+  reproducible. The Gen 5 Kaggle run used one worker for the whole match.
 
 ## M1 milestones
 
@@ -159,8 +208,8 @@ python pipeline/loop.py --run data_store/runs/main \
 
 ### Strength across generations
 
-- [ ] Promote at least three generations after Generation 0 and record
-  increasing Elo across the promotions in `ladder.json`.
+- [x] Promote at least three generations after Generation 0. The reported
+  ladder rose through G1, G2 and G4 to +74.84 Elo.
 - [ ] Run a direct 200-game `pipeline/evaluate.py` match of the latest champion
   against Generation 0. The lower end of its 95% Elo interval should exceed zero.
 - [ ] Calibrate the latest champion against Stockfish and complete a 20-game
@@ -227,9 +276,19 @@ done
 | --- | --- | --- |
 | 1–2 | Legal moves, canonical encoding, and the Rust-to-Python binary format | Start-position perft, move-index round trips, and the independent `python-chess` contract test |
 | 3–5 | PyTorch model, ONNX inference, MCTS, basic UCI, PGN conversion, and self-play | Synthetic overfit and export parity, UCI mate positions, and PGN contract tests |
-| 6 | Chunked datasets, streaming trainer, and resumable Generation 0 bootstrap | Chunk, trainer, bootstrap, and export-recovery tests. CoreML fixed-bucket padding remains open |
+| 6 | Chunked datasets, streaming trainer, and resumable Generation 0 bootstrap | Chunk, trainer, bootstrap, and export-recovery tests. fixed physical batches are supported |
 | 7 | Repetition-aware search, batched leaves, subtree reuse, parallel self-play, and resignation auditing | Search visit accounting, deterministic uniform self-play, and the throughput benchmark |
 | 8 | Color-swapped matches, random and material baselines, and promotion statistics | Match CLI, Elo, and block-wise evaluation tests |
 | 9 | Replay windows, resumable stages, run locking, pruning, and reporting | Small CPU generations, crash and resume, and report tests |
+
+### Changes after Phase 9
+
+| Commit | Change |
+| --- | --- |
+| `cc7dd01`, `d73b324` | Fixed physical inference batches and stabilized M1 ONNX comparison |
+| `a4fb0a5`, `73e3767` | Phase 2b paired opening schedule, 200-game cap and exact-tie handling |
+| `c404bbd` | Colab and Kaggle CUDA self-play with resumable, verified chunks |
+| `863334f`, `a19b4a0` | Elite importer, Gen 5 trials and legacy zero-move game handling |
+| `e92bd70`, `a9ea98d` | Pending training recovery and isolated diagnostic screening |
 
 The [README](README.md#verification) lists the current verification commands.

@@ -1,6 +1,10 @@
 # Diagnose and recover a generation-1 export
 
-The current candidate completed 1,200 self-play games and 4,000 training steps.
+This is the historical Gen 1 procedure. For the selected Gen 5 challenger
+[check the handoff](HANDOFF.md). For a failed trial export use
+[pending checkpoint recovery](GEN5.md#recover-a-failed-trial-export).
+
+The Gen 1 candidate completed 1,200 self-play games and 4,000 training steps.
 Its CPU PyTorch-to-ONNX comparison failed before matches began. Work from that
 saved candidate. This procedure does not require new games or training.
 
