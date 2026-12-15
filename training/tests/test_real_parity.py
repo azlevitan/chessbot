@@ -11,6 +11,35 @@ import export_onnx as exporter
 from data.chunk_dataset import ChunkDataset, list_complete_chunks
 
 
+@pytest.mark.parametrize("fail_forward", [False, True])
+def test_nnpack_disabled_only_during_reference_forward(fail_forward):
+    enabled = torch._C._get_nnpack_enabled
+
+    class Reference(torch.nn.Module):
+        def forward(self, x):
+            assert not enabled()
+            if fail_forward:
+                raise RuntimeError("reference failed")
+            return x.new_zeros(len(x), 4168), x.new_zeros(len(x), 3)
+
+    class Session:
+        def run(self, names, feeds):
+            assert enabled()
+            return [np.zeros((32, width), dtype=np.float32) for width in (4168, 3)]
+
+    def check():
+        return exporter.verify_parity(Reference(), Path("unused"), torch.zeros(32, 18, 8, 8),
+                                      rtol=0.0, session=Session())
+
+    with torch.backends.nnpack.flags(enabled=True):
+        if fail_forward:
+            with pytest.raises(RuntimeError, match="reference failed"):
+                check()
+        else:
+            assert check() == 0.0
+        assert enabled()
+
+
 @pytest.fixture
 def chunks(engine_bin, tmp_path):
     fixture = Path(__file__).parent / "fixtures/sample.pgn"
