@@ -153,12 +153,48 @@ The diagnostic compares both heads on the seeded random batches and held-out
 positions. It also compares PyTorch and ONNX Runtime to CPU float64 PyTorch
 and checks ONNX Runtime with graph optimizations off. A diagnostic cannot
 approve an export. If the failure repeats, inspect these results before
-retrying. Screening and selection still require a complete passing export.
+retrying. Ordinary screening and selection still require a complete passing export.
 Only a successful export publishes `$WORK/B` and removes the pending files.
 
-Plans created at `a19b4a0` can resume on its direct recovery update. This
-checks the commit relationship, changed paths and all other frozen fields.
-The original plan signature remains in use for all four trials.
+Plans created at `a19b4a0` can resume on the recovery update `e92bd70`
+and its direct diagnostic-screening update. The latter also accepts plans from
+`e92bd70`. The runner verifies commit relationships, changed paths and all
+other frozen fields. Original receipts retain their plan signature.
+
+### Optional diagnostic matches
+
+If a trial fails only the synthetic batch of seven, keep its pending directory.
+You can train other trials independently with `train --candidates C` and
+`train --candidates D`. To investigate a pending model against A, run
+
+```bash
+caffeinate -i "$PY" -u pipeline/experiment.py screen --diagnostic \
+  --run "$RUN" --work "$WORK" --engine "$ENGINE" --pairs BA
+```
+
+Omit `--pairs BA` for the three scheduled comparisons after all trials have
+trained. The diagnostic is exploratory. It uses each completed trial's verified
+export. For a pending trial it checks the frozen training hashes and re-exports
+the original graph with explicit batch normalization. The graph must match the
+SHA-256 recorded in its failed export diagnostic.
+
+This separate rule was chosen after observing B's synthetic discrepancies.
+It has no effect on ordinary export, selection or promotion. For each pending
+model, CPU PyTorch FP32, CPU ONNX Runtime and CPU PyTorch FP64 are compared
+pairwise. All probabilities must agree within 1e-5 and every top choice must
+agree. The 64 sampled human and 64 held-out self-play positions must meet
+the absolute raw limit of 1e-4 at batch sizes 1, 7 and 32. The original
+synthetic batch of one uses the usual per-logit bound. Only for the synthetic
+batch of seven, each FP32 result must be within twice the usual per-logit bound
+of FP64, and the mutual difference must be within four times the usual bound.
+The two FP32 errors can have opposite signs. These multipliers are an
+exploratory allowance, not validated production tolerances.
+
+Results and check reports go in a fresh `screen-only-*` directory under
+`$WORK`. Temporary graphs are removed on normal exit. This mode never creates
+a receipt, changes the ladder, or makes a pending trial eligible for selection.
+Each invocation reruns the checks and matches with the same scheduled openings.
+Repeating a match does not provide independent evidence.
 
 ## 5. Choose one challenger
 

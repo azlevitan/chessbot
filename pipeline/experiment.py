@@ -20,17 +20,22 @@ from stages import _inference
 BOOK = ENGINE_DIR / "data/benchmark.txt"
 
 
-def screen(engine, work, plan, match, games):
+def screen(engine, work, plan, match, games, *, diagnostic=None, results=None):
     a, b = match
     book = BOOK.read_bytes()
     require(book != pairing.BOOK and 2 <= games <= len(book.splitlines())*2 and games % 2 == 0,
             "choose an even game count within the separate benchmark book")
     cfg = plan["config"]
     settings = cfg["match"]
-    models = [str(work/name/"model.onnx") for name in match]
-    hashes = [candidates.checked(work, plan, name)["files"]["model.onnx"] for name in match]
+    if diagnostic is None:
+        results = work
+        models = [str(work/name/"model.onnx") for name in match]
+        hashes = [candidates.checked(work, plan, name)["files"]["model.onnx"] for name in match]
+    else:
+        models = [str(diagnostic[name][0]) for name in match]
+        hashes = [diagnostic[name][1] for name in match]
     seed = plan["generation"] * 1_000_000 + 500_000
-    output = work / f"{match}-{games}.json"
+    output = results / f"{match}-{games}.json"
     if output.exists():
         record = read_json(output)
         require(record["models"] == hashes, "screened candidates changed")
@@ -43,6 +48,8 @@ def screen(engine, work, plan, match, games):
                             *flags(settings, ("sims", "batch", "max_plies")),
                             *flags(_inference(cfg), ("ep", "threads", "infer_batch"))], check=True)
             record = dict(models=hashes, match=read_json(result), seconds=time.monotonic()-started)
+    if diagnostic is not None:
+        record["diagnostic_only"] = True
     scores = pairing.validate(record["match"], games=games, offset=0, seed=seed,
                               max_plies=settings["max_plies"], a=models[0], b=models[1],
                               sims=settings["sims"], batch=settings["batch"], book=book)
@@ -59,18 +66,24 @@ def verify_plan(plan, fresh):
     if fresh == plan:
         return
     # Existing Gen 5 receipts sign the original plan including the Git revision.
-    # Allow only the direct export-recovery update and compare every other field.
+    # Only the two reviewed descendants are compatible with the legacy plan.
     base = "a19b4a04ef21c606e1ad68602d0069a292cf08aa"
-    require(plan["revision"] == base and fresh == dict(plan, revision=fresh["revision"]),
+    recovery = "e92bd70234d905766b89525482e0a5a5ac61974f"
+    require(plan["revision"] in (base, recovery) and fresh == dict(plan, revision=fresh["revision"]),
             "comparison inputs changed")
     parents = subprocess.check_output(["git", "show", "-s", "--format=%P", fresh["revision"]],
                                       cwd=REPO_ROOT, text=True).strip()
-    require(parents == base, "unexpected revision after comparison freeze")
+    require((parents == base and plan["revision"] == base) or parents == recovery,
+            "unexpected revision after comparison freeze")
     paths = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", base, fresh["revision"]],
+        ["git", "diff", "--name-only", "--no-renames", "-z", parents, fresh["revision"]],
         cwd=REPO_ROOT, text=True)
     allowed = {"pipeline/candidates.py", "pipeline/experiment.py", "training/trial_diagnostics.py",
                "pipeline/tests/test_trial_recovery.py", "docs/GEN5.md"}
+    if parents == recovery:
+        allowed = {"pipeline/experiment.py", "pipeline/screen_only.py", "training/screen_probe.py",
+                   "pipeline/tests/test_screen_only.py", "training/tests/test_screen_probe.py",
+                   "docs/GEN5.md"}
     require(set(paths.strip("\0").split("\0")) <= allowed, "comparison source changed")
     print("Resuming original plan with export recovery. All frozen inputs verified.", flush=True)
 
@@ -105,7 +118,11 @@ def compare(args):
                   f"Holdout Brier human {row['val']['wdl_brier']:.4f}, "
                   f"self-play {row['selfplay_val']['wdl_brier']:.4f}", flush=True)
     elif args.action == "screen":
-        for match in args.pairs or (["BA","CB","DB"] if pool else ["BA","CB"]):
+        pairs = args.pairs or (["BA","CB","DB"] if pool else ["BA","CB"])
+        if args.diagnostic:
+            import screen_only
+            return screen_only.run(screen, args.engine.resolve(), work, plan, pairs, args.games)
+        for match in pairs:
             screen(args.engine.resolve(), work, plan, match, args.games)
     else:
         candidates.select(work, plan, args.candidate, args.apply)
@@ -126,6 +143,8 @@ def main(argv=None):
             cmd.add_argument("--engine", type=Path, default=ENGINE_BIN)
             cmd.add_argument("--pairs", nargs="+", choices=["BA", "CB", "DB", "DC", "CA", "DA"])
             cmd.add_argument("--games", type=int, default=40)
+            cmd.add_argument("--diagnostic", action="store_true",
+                             help="allow bounded synthetic drift for isolated matches only")
         else:
             cmd.add_argument("--candidate", required=True, choices=list(candidates.TRIALS))
             cmd.add_argument("--apply", action="store_true")
