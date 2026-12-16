@@ -2,85 +2,51 @@
 
 The priority is **playing strength per hour while keeping the laptop
 available**. [Check the Mac run first](docs/HANDOFF.md). Generation 5
-candidate D won the Kaggle match. Local publication still needs confirmation.
+candidate D won the Kaggle match. The Mac confirmed D as champion.
 The eight-hour [M1 target](#m1-milestones) remains a separate benchmark.
 
 ## Generation 6 experiment
 
-**Proposed, pending Gen 5 verification and implementation.** If the Mac
-confirms D as champion, test whether more training on the same data improves
+**Implemented, awaiting live data.** Follow the [Gen 6 runbook](docs/GEN6.md)
+to test whether more training on the same data improves
 play enough to justify the extra time. D sampled about 6.2% of the 16M
 human rows. Replay saw much heavier reuse, so watch for overfitting there.
 
-| Proposed trial | Updates | Positions at batch 512 | Expected human draws | Estimated training time |
+| Trial | Updates | Positions at batch 512 | Expected human draws | Estimated training time |
 | --- | ---: | ---: | ---: | ---: |
-| D settings (control) | 4,000 | 2,048,000 | 1,024,000 | 13 min |
-| Double | 8,000 | 4,096,000 | 2,048,000 | 26 min |
-| Triple | 12,000 | 6,144,000 | 3,072,000 | 39 min |
+| A, D settings (control) | 4,000 | 2,048,000 | 1,024,000 | 13 min |
+| B, double | 8,000 | 4,096,000 | 2,048,000 | 26 min |
+| C, triple | 12,000 | 6,144,000 | 3,072,000 | 39 min |
 
 Times extrapolate from D's 785 seconds on the Mac and exclude export and
 matches. Draws include repeats. Start each run independently from the same
 Gen 5 checkpoint with fresh AdamW state. Use **6 × 64, Q weight 0.10,
 50% human positions from the combined 16,000,075 rows and 50% replay**.
-Check the Gen 5 optimizer settings in `$WORK/plan.json` before freezing them.
-The preset uses a peak learning rate of 0.001, weight decay 0.0001, 100
+The owner verified the Gen 5 optimizer settings from its plan.
+The comparison uses a peak learning rate of 0.001, weight decay 0.0001, 100
 warmup updates and a cosine decay to 0.0001. Stretch the cosine schedule to
 each budget after the same warmup and record this choice. Comparing the first
 4,000 updates of a 12,000-step schedule would change the control.
 
-### Implementation order
+### Experiment checklist
 
-1. **Make the comparison reproducible.** Extend [candidates.py](pipeline/candidates.py)
-   and [experiment.py](pipeline/experiment.py) with an explicit, versioned
-   recipe for each trial. Today A–D share one step count and only D sees
-   the extra pool. Freeze steps, architecture, Q weight, source fingerprints,
-   holdouts, seed and optimizer schedule in the plan and receipts. Preserve
-   old signatures and pending recovery. Update selection and installation
-   checks for the new recipes. Test that changing any frozen field blocks
-   reuse. Keep export parity strict.
-2. **Keep promotion off the laptop.** Generalize the [Kaggle prototype](docs/gen5-promotion/README.md)
-   into a supported prepare, worker, preview and import flow. Use the
-   selected and incumbent model hashes, job revision, book digest, seed,
-   inference settings and exact paired schedule. Require GPU verification
-   for both models. Save completed blocks and timing for recovery. Verify
-   block order, first stopping decision and any anchors locally. Reject
-   stale, incomplete, extra or conflicting results before publishing. Test
-   interruption and repeat imports. Keep the Mac loop in charge of the ladder.
-3. **Publish a tested worker revision before preparing jobs.** The notebooks
-   fetch their exact commit. Keep it fixed through collection and selection.
-   Use new external directories such as `gen6-distributed` and `gen6-trials`.
-   Generate one shared set of 1,200 games at 400 simulations. Use the
-   [Gen 5 split](docs/GEN5.md#3-generate-and-collect-self-play-once) if
-   the Mac is available, or alternate `--workers colab kaggle` for 12 chunks
-   each if both GPUs are available and the Mac is busy. Recheck GPU quotas.
-4. **Collect all 24 chunks with `--supervised-weight 0.5`**, first previewing,
-   then applying. No local fill for a comparison. Stop before ordinary
-   `loop.py`. The override is generation-specific. Ordinary training reads
-   the saved Q weight (previously 0.30), the original human directory and
-   the saved schedule, whose default fallback is zero human draws. Installing
-   D leaves these training settings unchanged.
-5. **Freeze a new comparison.** Use training seed 5 if the run seed is still
-   zero, identical source streams, a four-generation window and one common
-   held-out final chunk of 50 whole games. Exclude the 1,000 Elite test games.
-   Record the step-zero baseline, distinct draws, policy loss/top-1, WDL
-   loss/Brier on both holdouts, time and memory. Confirm that longer runs
-   share the control's sample prefix. The current trainer records final
-   self-play validation. Add a comparable initial measurement for that probe.
-6. **Choose one challenger.** Screen each longer run against the control
-   on the same colour-swapped benchmark openings at 200 simulations. Check
-   calibration and cost alongside play. Repeat uncertain differences with
-   fresh seeds. Prefer the shorter budget when the gain is unclear. Send
-   one eligible model to the separate promotion book against the verified
-   incumbent. Keep the 40-game blocks, 200-game cap and 0 vs +40 Elo SPRT.
-   Report wall time including setup and transfers, GPU-hours separately,
-   and the change in playing strength. Avoid adding concurrent worker times.
-
-The proposed recipe and general remote promotion interface have **no CLI
-yet**. A future implementation should add tests alongside
-`test_elite.py`, `test_trial_recovery.py`, `test_screen_only.py`,
-`test_distribute.py`, `test_paired.py` and `test_evaluate.py` in
-[pipeline/tests](pipeline/tests). Keep the shared encoding and M1 memory
-constraints in [CONTRIBUTING.md](CONTRIBUTING.md).
+- [x] Confirm D's Mac publication and optimizer settings.
+- [x] Freeze versioned 4k/8k/12k recipes, ordered sources and holdouts.
+  Compare draw prefixes, step-zero and final metrics. Preserve Gen 5
+  receipts, pending recovery and strict parity.
+- [x] Add resumable GPU promotion with local preview, validated import
+  and loop-owned decisions. Test interrupted workers and imports on CPU.
+- [ ] Use one published revision on Mac and GPU hosts. Verify actual GPU
+  execution on both models in the new flow. Check quotas before launch.
+- [ ] Collect all 24 chunks at 400 simulations with 50% human sampling,
+  train the three independent challengers and compare holdout calibration,
+  sample reuse, time and memory.
+- [ ] Screen B and C against A on identical paired benchmark openings.
+  Repeat close comparisons with fresh seeds in separate experiments. Prefer
+  the shorter budget when evidence is unclear.
+- [ ] Play one eligible challenger against Gen 5 on the promotion book
+  and verify publication. Report elapsed wall time including setup and
+  transfers, GPU-hours separately, and the change in playing strength.
 
 ## Generation 5 experiments
 
@@ -123,7 +89,7 @@ self-play chunk was reserved for validation. Networks used 64 channels.
   opt-in diagnostic did not authorize B for promotion.
 - [x] Run D against Gen 4 on Kaggle and validate the returned games in
   preview. D scored 73.125% in 80 games with LLR +3.812.
-- [ ] [Confirm import and publication](docs/HANDOFF.md) on the Mac.
+- [x] [Confirm import and publication](docs/HANDOFF.md) on the Mac.
 - [ ] Measure training overlap across generations (G1–3 reused seed 0),
   compare depth at equal wall time and repeat close screens with fresh seeds.
   Check whether reducing Q weighting improves outcome calibration. At Q = 0

@@ -6,6 +6,8 @@ import argparse
 import json
 import math
 from pathlib import Path
+import resource
+import sys
 
 import torch
 
@@ -16,7 +18,7 @@ from data.sampler import WeightedSourceSampler
 from device import default_device
 from models.net import ChessNet
 from train_history import TrainingHistory, fixed_loader, train_probe, validation_indices
-from train_loop import evaluate, train_steps
+from train_loop import train_steps
 
 
 def source_paths(text: str) -> list[Path]:
@@ -59,6 +61,7 @@ def parse_args(argv=None):
     parser.add_argument("--init", type=Path)
     parser.add_argument("--deepen", action="store_true")
     parser.add_argument("--selfplay-val", type=Path)
+    parser.add_argument("--prefix-steps", nargs="+", type=int, default=[])
     parser.add_argument("--batch-size", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
@@ -72,6 +75,9 @@ def parse_args(argv=None):
     parser.add_argument("--log-json", type=Path)
     parser.add_argument("--history-jsonl", type=Path)
     args = parser.parse_args(argv)
+    if args.prefix_steps and (args.selfplay_val is None or
+                              any(not 0 < step <= args.steps for step in args.prefix_steps)):
+        parser.error("--prefix-steps requires --selfplay-val and steps within the training budget")
     if min(args.steps, args.batch_size, args.steps_per_epoch, args.val_samples) < 1:
         parser.error("steps, batch-size, steps-per-epoch and val-samples must be positive")
     if min(args.warmup_steps, args.seed) < 0:
@@ -104,7 +110,8 @@ def main(argv=None) -> dict:
     dataset, ranges, sources = build_sources(args.source)
     sampler = WeightedSourceSampler(ranges, [s["weight"] for s in sources],
                                     args.steps * args.batch_size, args.seed,
-                                    track_draws=args.selfplay_val is not None)
+                                    track_draws=args.selfplay_val is not None,
+                                    prefixes=[s * args.batch_size for s in args.prefix_steps])
     loader = make_loader(dataset, args.batch_size, sampler=sampler)
     val_loader, val_paths, val_count = None, [], 0
     if args.val is not None:
@@ -149,6 +156,7 @@ def main(argv=None) -> dict:
         "steps_per_epoch": args.steps_per_epoch, "sources": sources,
         "working_directory": str(Path.cwd()),
         "init_checkpoint": str(args.init.resolve()) if args.init is not None else None,
+        "selfplay_validation": str(args.selfplay_val) if replay_loader is not None else None,
         "train_probe": {"sampling": "fixed_source_weighted_draws", "samples": probe_count,
                         "seed": args.seed, "q_ratio": 0.0},
         "validation": {"paths": [str(path) for path in val_paths],
@@ -159,11 +167,11 @@ def main(argv=None) -> dict:
                              weight_decay=args.weight_decay, warmup_steps=args.warmup_steps,
                              steps_per_epoch=args.steps_per_epoch, q_ratio=args.q_ratio,
                              val_loader=val_loader, train_probe_loader=probe_loader,
-                             on_record=history.record)
+                             on_record=history.record, replay_loader=replay_loader)
         if replay_loader is not None:
             result["draw_counts"] = sampler.draw_counts
             result["blocks"] = len(model.trunk)
-            result["selfplay_val"] = evaluate(model, replay_loader, device)
+            result["draw_hashes"] = sampler.draw_hashes
             result["selfplay_val_path"] = str(args.selfplay_val)
         result.update(sources=sources, attempt_id=history.attempt_id,
                       history_file=str(args.history_jsonl.resolve()))
@@ -171,6 +179,9 @@ def main(argv=None) -> dict:
         temporary = args.out.with_name(args.out.name + ".tmp")
         save_checkpoint(model, temporary)
         temporary.replace(args.out)
+        if replay_loader is not None:
+            rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            result["peak_rss_bytes"] = int(rss) * (1 if sys.platform == "darwin" else 1024)
         log_path = args.log_json
         log_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = log_path.with_name(log_path.name + ".tmp")

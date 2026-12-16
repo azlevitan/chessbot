@@ -1,17 +1,38 @@
-# Chessbot handoff after the Generation 5 Kaggle match
+# Chessbot handoff for Generation 6
 
-**Start here in the next Codex chat.** Candidate D beat Generation 4 on Kaggle.
-The Mac recomputed `sprt_accept` from the returned games. The last line the
-owner shared was **“Preview only.”** We have no subsequent confirmation of
-`--apply`, a completed loop, or a Generation 6 start. Check the Mac before
-doing any of those things. The live run is on the Mac.
+**Generation 5 is complete on the Mac.** The owner confirmed the saved
+decision, installed trial, ladder and report on checkout `a9ea98d`. The
+last observed state was **6 / 5 / selfplay**, resignation threshold −0.95,
+no loop lock and no Gen 6 directory. Skip the Gen 5 helper, import and loop.
+The live data is in the original Mac checkout under OneDrive.
 
-**Suggested first message for a new chat**
+| Verified item | Saved value |
+| --- | --- |
+| Champion | D, 6 × 64, Q weight 0.10, 4,000 steps |
+| Match against Gen 4 | 80 games, 73.125%, LLR +3.812, `sprt_accept` |
+| Ladder relative to Gen 0 | +248.73 Elo, conditional interval [+178.02, +322.54] |
+| Anchors | 1.0 vs random and 1.0 vs material |
+| Gen 5 report | 116,501 self-play rows, final loss 2.61424, validation top-1 43.04% |
 
-> Read docs/HANDOFF.md, docs/TRAINING_RESULTS.md and the Generation 6 section
-> of ROADMAP.md. Help me verify the Mac state, finish Generation 5 only if
-> necessary and plan the 4k/8k/12k comparison from the confirmed champion.
-> Keep my laptop available for work. Preserve my existing run and frozen trials.
+**Next step** is the [Gen 6 runbook](GEN6.md). Recheck the current state
+before preparing any job. Preserve the original run, the untracked Mac
+files, the Elite pool, Gen 5 trials including `B.pending`, screening files,
+job receipts and Kaggle return. Keep private artifacts out of Git. No Gen 6
+games or budget results were reported at handoff.
+
+The run seed is 0. The Gen 5 plan confirmed batch 512, peak LR 0.001, weight
+decay 0.0001, 100 warmup steps and 500 steps per epoch. The saved ordinary
+training config still uses Q weight 0.30 and a zero human share at Gen 6.
+Use the explicit 50/50 collection override and budget comparison.
+
+[Training results](TRAINING_RESULTS.md) · [Roadmap](../ROADMAP.md#generation-6-experiment)
+
+---
+
+## Archived Gen 5 recovery instructions
+
+The following steps describe the earlier preview and recovery process.
+They are retained for an older backup. **Do not repeat them on the completed run.**
 
 ## 1. Read the Mac state first
 
@@ -165,8 +186,7 @@ PY
 
 Expected state **6 / 5 / selfplay**, last ladder entry Gen 5 around **+248.73**
 relative to Gen 0, installed trial **D / 6 / 0.1 / 4000**. Verify both anchor
-scores from the report. They were not in the preview. Record the observed state
-and any discrepancies here when confirmed. No Gen 6 games are needed to verify it.
+scores from the report. They were not in the preview. No Gen 6 games are needed to verify it.
 
 ## What to carry into the next chat
 
@@ -181,7 +201,7 @@ and any discrepancies here when confirmed. No Gen 6 games are needed to verify i
   `diagnostics.json`, the Gen 5 decision and `distributed.json`. Also check
   `$WORK/D/train.json`, the trial histories and diagnostic screens.
   [Analysis guide](RUN_ANALYSIS.md)
-- **Next engineering task** after verifying the champion is the
+- **Next experiment** after verifying the champion is the
   [Generation 6 comparison](../ROADMAP.md#generation-6-experiment). Ordinary
   training will not carry D's external pool, Q ratio or sampling override
   forward. A new job needs a fresh directory and a published worker revision.

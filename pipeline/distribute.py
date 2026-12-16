@@ -33,12 +33,16 @@ def fresh(run):
     return state, target
 
 
-def prepare(run, job, workers):
+def prepare(run, job, workers, *, gen6=False):
     run, job = run.resolve(), job.resolve()
     require(run != job and run not in job.parents, "use a new directory outside the run")
     with run_lock(run):
         state, _ = fresh(run)
         plan = make_plan(run, state, workers)
+        if gen6:
+            from gen6 import champion
+            champion(run, state)
+            plan["comparison"] = "gen6"
         require(set(workers) <= {"mac"} or plan["selfplay"].get("infer_batch"),
                 "remote GPU workers require fixed inference batches")
         job.mkdir(parents=True, exist_ok=False)
@@ -75,7 +79,13 @@ def collect(run, job, apply=False, fill_local=False, weight=None):
     plan = read_json(job / "plan.json")
     with run_lock(run):
         state, target = fresh(run)
-        require(canonical(make_plan(run, state, plan["workers"])) == canonical(plan),
+        expected = make_plan(run, state, plan["workers"])
+        if plan.get("comparison") == "gen6":
+            from gen6 import champion
+            champion(run, state)
+            expected["comparison"] = "gen6"
+            require(weight == .5 and not fill_local, "Gen 6 needs --supervised-weight 0.5 and no local fill")
+        require(canonical(expected) == canonical(plan),
                 "run, model, source revision or plan changed since preparation")
         proposed = with_weight(state, weight)
         model = str(model_path(run, state))
@@ -141,6 +151,7 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     modes = cli.add_subparsers(dest="mode", required=True)
     prepare_cli = modes.add_parser("prepare")
+    prepare_cli.add_argument("--gen6", action="store_true", help="verify D and require the budget comparison")
     prepare_cli.add_argument("--workers", nargs="+", choices=WORKERS, required=True)
     collect_cli = modes.add_parser("collect")
     for sub in (prepare_cli, collect_cli):
@@ -159,7 +170,7 @@ def main(argv=None):
     args = cli.parse_args(argv)
     try:
         if args.mode == "prepare":
-            prepare(args.run, args.job, args.workers)
+            prepare(args.run, args.job, args.workers, gen6=args.gen6)
         elif args.mode == "worker":
             worker(args.bundle, args.out, args.worker, args.engine, args.ep, args.limit)
         else:

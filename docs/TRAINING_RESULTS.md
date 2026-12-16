@@ -3,11 +3,11 @@
 [Resume the Mac run](HANDOFF.md) · [Experiment protocol](GEN5.md) · [Next experiment](../ROADMAP.md#generation-6-experiment)
 
 These are observations from the owner's Mac reports, private distributed
-receipts, trial logs and Kaggle result preview. The repository contains the
+receipts, trial logs and Kaggle result. The repository contains the
 [bootstrap summary](../training/GENERATION_0_RESULTS.json). Later raw data
-stays with the owner. **Generation 4 is the last confirmed saved champion.**
-D won the Gen 5 match. The preview alone does not establish that the Mac
-published that decision.
+stays with the owner. **Generation 5 candidate D is the confirmed saved champion.**
+The owner verified the Mac's decision, trial, ladder and report. The run
+advanced to 6 / 5 / selfplay with no Gen 6 directory or lock.
 
 ## Champion history
 
@@ -22,7 +22,7 @@ the default schedule. G5 used a 0.5 collection override and a frozen trial.
 | 2 | 1 | 70% | 400 | 54.50% | +31.35 [+0.78, +62.42] | Promoted at cap | +52.23 |
 | 3 | 2 | 20% | 160 | 45.00% | −34.86 [−82.89, +13.17] | SPRT reject | — |
 | 4 | 2 | 50% | 200 | 53.25% | +22.62 [−21.24, +66.76] | Promoted at cap | +74.84 |
-| 5 (D) | 4 | 50% | 80 | 73.125% | +173.89 [+103.18, +247.70] | SPRT accept in preview | +248.73 expected |
+| 5 (D) | 4 | 50% | 80 | 73.125% | +173.89 [+103.18, +247.70] | SPRT accept | +248.73 |
 
 G1 and G2 used legacy v1 evaluation with only 50 unique openings in 400
 games. Phase 2b introduced a 500-position book, a separate 100-position
@@ -65,8 +65,9 @@ Five Mac chunks averaged 1,078 s each. Colab finished the other seven under
 the Mac worker name at 311 s each on average. Its own six averaged 299 s.
 Kaggle's six averaged 254 s. The receipt's `provider` matters when workers
 move. The corresponding G5 assignments were **2 Mac, 10 Colab, 12 Kaggle**.
-All 24 were verified and imported without local fill. G5 worker timings
-still need to be read from its own `distributed.json`.
+All 24 were verified and imported without local fill. The G5 report records
+116,501 self-play rows. Stage times are NA in that row. Use its own
+`distributed.json` for worker timings.
 
 Both distributed runs used 50 games per chunk, 400 simulations per move,
 32 parallel games, one leaf per tree, fixed physical batch 32, one thread,
@@ -180,6 +181,12 @@ a 300-ply cap. Two 40-game blocks gave 40 paired observations. The histogram
 `[1, 2, 11, 11, 15]` yields 58.5 points out of 80. LLR **3.812000693** exceeded
 the +2.94444 acceptance boundary for 0 vs +40 Elo at α = β = 0.05. This was
 the first positive early stop. A pair histogram alone cannot recover W/D/L.
+
+The saved match estimate is +173.887 Elo. The last ladder entry is
++248.7274 with a conditional 95% interval of [+178.0183, +322.5397].
+The 20-game random and material anchors each scored 1.0. Installed D
+trained for 4,000 steps with six blocks and Q weight 0.10. The report
+shows final training loss 2.61424 and validation top-1 of 43.042%.
 
 Kaggle measured **330.987920658 seconds** for the match alone, 4.14 s/game
 versus 19.76 s/game in G3 on the Mac. The observed ratio of about 4.8 varies

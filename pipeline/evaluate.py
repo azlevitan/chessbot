@@ -106,7 +106,7 @@ def _cleanup(temporary: Path) -> None:
             path.unlink(missing_ok=True)
 
 
-def _block(args, block: int, games: int) -> list[int]:
+def _block(args, block: int, games: int, *, cwd=None) -> list[int]:
     path = args.out_dir / f"block_{block:02d}.json"
     temporary = path.with_name(path.name + ".tmp")
     _cleanup(temporary)
@@ -121,7 +121,7 @@ def _block(args, block: int, games: int) -> list[int]:
     if getattr(args, "infer_batch", None) is not None:
         command.extend(["--infer-batch", str(args.infer_batch)])
     try:
-        measured_run(command, unit=f"block_{block:02d}", check=True)
+        measured_run(command, unit=f"block_{block:02d}", check=True, cwd=cwd)
         scores = _read_block(temporary, args, block, games)
         temporary.replace(path)
         return scores

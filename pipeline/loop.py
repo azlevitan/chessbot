@@ -17,6 +17,7 @@ import sys
 from config import normalize_config
 from loop_lock import LoopLockError, run_lock
 from loop_worker import run_stage
+from promotion import guard_loop
 from report import write_report
 from run_layout import read_run_json, write_run_json
 
@@ -72,6 +73,7 @@ def run_loop(args) -> None:
         try:
             while last is None or state["current_gen"] <= last:
                 gen, stage = state["current_gen"], state["stage"]
+                guard_loop(args.run, state)
                 if stage == "done":
                     proposed = dict(state)
                 else:
@@ -101,7 +103,7 @@ def main(argv=None) -> int:
         return 0
     except KeyboardInterrupt:
         return 130
-    except (OSError, ValueError, LoopLockError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, LoopLockError, subprocess.SubprocessError) as error:
         print(f"loop: {error}", file=sys.stderr)
         return 1
 

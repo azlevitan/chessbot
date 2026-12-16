@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import hashlib
 from operator import index
 
 import numpy as np
@@ -14,7 +15,7 @@ class WeightedSourceSampler(Sampler[int]):
 
     def __init__(
         self, source_ranges: list[tuple[int, int]], weights: list[float],
-        num_samples: int, seed: int, *, track_draws: bool = False,
+        num_samples: int, seed: int, *, track_draws: bool = False, prefixes=(),
     ):
         self.num_samples = index(num_samples)
         self.seed = index(seed)
@@ -38,6 +39,10 @@ class WeightedSourceSampler(Sampler[int]):
         self._ranges = ranges
         self.track_draws = track_draws
         self.draw_counts: list[dict] = []
+        self.prefixes = sorted(set(map(index, prefixes)))
+        if any(not 0 < n <= self.num_samples for n in self.prefixes):
+            raise ValueError("draw checkpoints must be within the sample stream")
+        self.draw_hashes: dict[str, str] = {}
         self._weights = np.asarray(active_weights, dtype=np.float64)
         if ranges:
             # Scale first so even very large finite weights normalize safely.
@@ -56,6 +61,8 @@ class WeightedSourceSampler(Sampler[int]):
             self.draw_counts = [dict(draws=0, distinct=0) for _ in seen]
         streams = np.random.SeedSequence(self.seed).spawn(len(self._ranges) + 1)
         choice, *rows = [np.random.default_rng(stream) for stream in streams]
+        self.draw_hashes = {}
+        checksum = hashlib.sha256()
         for offset in range(0, self.num_samples, 4096):
             n = min(4096, self.num_samples - offset)
             sources = choice.choice(len(rows), size=n, p=self._weights)
@@ -69,4 +76,14 @@ class WeightedSourceSampler(Sampler[int]):
                     if offset + n == self.num_samples:
                         self.draw_counts[i]["distinct"] = int(np.count_nonzero(seen[i]))
                 indices[mask] = values
+            if self.prefixes:
+                # A global index identifies both the source and its row under
+                # the frozen source order. Never retain the whole draw stream.
+                start = 0
+                for count in self.prefixes:
+                    if offset < count <= offset + n:
+                        checksum.update(indices[start:count-offset].astype("<i8", copy=False))
+                        self.draw_hashes[str(count)] = checksum.hexdigest()
+                        start = count - offset
+                checksum.update(indices[start:].astype("<i8", copy=False))
             yield from indices.tolist()

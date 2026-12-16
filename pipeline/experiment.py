@@ -8,6 +8,7 @@ import time
 
 import candidates
 import elo
+import gen6
 from loop import validate_state
 from loop_lock import LoopLockError, run_lock
 import paired
@@ -63,13 +64,14 @@ def screen(engine, work, plan, match, games, *, diagnostic=None, results=None):
 
 
 def verify_plan(plan, fresh):
-    if fresh == plan:
+    if candidates.signature(fresh) == candidates.signature(plan):
         return
     # Existing Gen 5 receipts sign the original plan including the Git revision.
     # Only the two reviewed descendants are compatible with the legacy plan.
     base = "a19b4a04ef21c606e1ad68602d0069a292cf08aa"
     recovery = "e92bd70234d905766b89525482e0a5a5ac61974f"
-    require(plan["revision"] in (base, recovery) and fresh == dict(plan, revision=fresh["revision"]),
+    require(plan.get("format") != gen6.FORMAT and plan["revision"] in (base, recovery)
+            and fresh == dict(plan, revision=fresh["revision"]),
             "comparison inputs changed")
     parents = subprocess.check_output(["git", "show", "-s", "--format=%P", fresh["revision"]],
                                       cwd=REPO_ROOT, text=True).strip()
@@ -97,7 +99,7 @@ def compare(args):
     if args.action == "plan":
         require(not work.exists(), "use a fresh comparison directory")
         pool = args.pool.resolve() if args.pool else None
-        plan = candidates.freeze(run, state, pool)
+        plan = candidates.freeze(run, state, pool, args.recipe)
         work.mkdir(parents=True)
         write_json_atomic(path, plan)
         print(f"Generation {plan['generation']}, incumbent {plan['incumbent']}, "
@@ -106,10 +108,13 @@ def compare(args):
         return
     plan = read_json(path)
     pool = Path(plan["pool"]) if plan["pool"] else None
-    verify_plan(plan, candidates.freeze(run, state, pool))
+    verify_plan(plan, candidates.freeze(run, state, pool, plan.get("recipe", "gen5")))
+    budget = plan.get("format") == gen6.FORMAT
     if args.action == "train":
         for name in args.candidates or plan["trials"]:
             row = candidates.train_one(work, plan, name)
+            if budget:
+                gen6.compare_draws(work, plan, [k for k in plan["trials"] if (work/k).exists()])
             replay, human = row["draw_counts"]
             print(f"{name}: {row['sources'][1]['samples']:,} human, "
                   f"{row['sources'][0]['samples']:,} self-play records. "
@@ -118,7 +123,11 @@ def compare(args):
                   f"Holdout Brier human {row['val']['wdl_brier']:.4f}, "
                   f"self-play {row['selfplay_val']['wdl_brier']:.4f}", flush=True)
     elif args.action == "screen":
-        pairs = args.pairs or (["BA","CB","DB"] if pool else ["BA","CB"])
+        pairs = args.pairs or (["BA", "CA"] if budget else ["BA","CB","DB"] if pool else ["BA","CB"])
+        if budget:
+            require(not args.diagnostic and set(pairs) <= {"BA", "CA"},
+                    "Gen 6 screens require eligible challengers against control A")
+            gen6.compare_draws(work, plan, set("".join(pairs)))
         if args.diagnostic:
             import screen_only
             return screen_only.run(screen, args.engine.resolve(), work, plan, pairs, args.games)
@@ -136,7 +145,8 @@ def main(argv=None):
         cmd.add_argument("--run", type=Path, required=True)
         cmd.add_argument("--work", type=Path, required=True)
         if action == "plan":
-            cmd.add_argument("--pool", type=Path, help="expanded Elite pool for D")
+            cmd.add_argument("--recipe", choices=("gen5", "gen6"), default="gen5")
+            cmd.add_argument("--pool", type=Path, help="expanded Elite pool for D or all Gen 6 trials")
         elif action == "train":
             cmd.add_argument("--candidates", nargs="+", choices=list(candidates.TRIALS))
         elif action == "screen":

@@ -1,9 +1,23 @@
 """Offline depth and common replay invariants for Gen 5."""
+import hashlib
+import struct
+
 import torch
 
 from checkpoint import deepen, load_checkpoint, save_checkpoint
 from data.sampler import WeightedSourceSampler
 from models.net import ChessNet
+
+
+def test_longer_budgets_hash_the_same_draws_even_inside_a_sampling_block():
+    budgets = [4013, 8192, 12991]
+    hashes = {}
+    for n in budgets:
+        sampler = WeightedSourceSampler([(0, 500), (500, 1500)], [.5, .5], n, seed=5,
+                                        prefixes=[k for k in budgets if k <= n])
+        draws = list(sampler)
+        hashes[str(n)] = hashlib.sha256(struct.pack(f"<{n}q", *draws)).hexdigest()
+        assert sampler.draw_hashes == hashes
 
 
 def test_held_replay_stream_identical_with_larger_human_pool():
