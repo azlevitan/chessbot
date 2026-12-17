@@ -105,6 +105,7 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
   "source": "lichess_elite_2025-01.pgn", "first_game": 2000 }
 ~~~
 - Uniform self-play records `"model": "uniform"`. PGN input from stdin records `"source": "-"`.
+- Self-play sidecars also list `"game_samples"`, the number of samples each game wrote in game order. They sum to `samples`. Chunks written before this field existed are read by detecting rows that encode the start position with halfmove clock 0 and all castling rights. A chunk made with a training book (§7) adds `"opening_book"` (SHA-256 of the book file), `"opening_fraction"` and `"opening_games"`, and must list `game_samples`.
 - Selfplay game `i` (0-based within one `engine selfplay` call) uses RNG seed `seed + i`. The loop picks `seed = 1_000_000 * gen + 1_000 * chunk_index + config.seed` (§10), so `games_per_chunk <= 1000`.
 - Games are written in game-index order (a finished game waits in memory until all lower-index games are written). Each game's RNG stream is independent of `--parallel`. Exact byte equality across batch sizes is tested with the uniform evaluator. Neural-network results can depend on provider and batch shape.
 
@@ -113,6 +114,7 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
 - **Simulations:** `--sims N` means `N` *new* playouts per move. With tree reuse, the root may already hold visits. The policy target is the visit share over **all** root child visits (reused + new), written for every legal move (0.0 if unvisited). §3 slot rules apply.
 - **Temperature schedule:** For plies `0 .. temp_plies-1` (default `30`), the move is sampled in proportion to root child visits (τ = 1). From ply `temp_plies` on, the most-visited child is played (ties → higher prior, then lower canonical move index).
 - **Tree reuse:** After a move is played, the chosen child's subtree is compacted into a fresh arena (still ≤ 65,536 nodes) and becomes the next root. The noise from the earlier move is not carried forward: non-root priors are always clean network priors.
+- **Training opening book (optional):** `--opening-book FILE --opening-fraction F` (both or neither). The book uses the §9 line format. The engine refuses a book in which any line passes through a final position of the promotion book (`openings.txt`) or benchmark book (`benchmark.txt`). With a book, each game draws a second `f32` straight after the playthrough draw. Below `F`, it plays a uniformly chosen line without search: those plies write no samples, and the sampling-temperature and ply-cap counts start after them. Without a book the RNG stream and sample bytes are unchanged. The bundled `engine/data/selfplay_openings.txt` is rebuilt by `engine/data/build_selfplay_book.py` from the same pinned Lichess sources as the match books.
 - **Termination:** checkmate; stalemate / 50-move (`GameStatus::Drawn`); threefold repetition (by `Board::hash()` over the game history); insufficient material (K v K, K+minor v K); `max_plies` (default `512`) → draw; resignation (below).
 - **Resignation:** A side resigns when its own `root_q < resign_threshold` on `resign_consecutive` (default `3`) of its own moves in a row. Resignation is disabled when `threshold <= -1.0`. Each game draws one `f32` from its RNG at game start (before any search); if it is `< resign_playthrough` (default `0.1`), the game is a *playthrough* game: it never resigns, but records the first side that would have resigned. A playthrough game where that side did **not** lose counts as a *false positive*. Labels always use the real final result. A resigned game is a loss for the resigner (`outcome_wdl` from each side's perspective, as in §3).
 - **Outcome back-fill:** Every sample of a game gets `outcome_wdl` from the final result relative to that sample's side to move, and `q_value` = that ply's MCTS `root_q`.
@@ -207,6 +209,23 @@ A **chunk** is a plain `.bin` file of back-to-back §3 `TrainingSample` records 
                 "elo0": 0, "elo1": 40, "alpha": 0.05, "beta": 0.05 },
   "anchors":  { "games": 20 } }
 ~~~
+
+### Optional learning settings
+
+These keys are **not** defaults: absent keys leave configuration, self-play bytes, sampler streams and losses unchanged. Present keys are validated by `pipeline/learning.py`. [Rationale and design](docs/RL_IMPROVEMENTS_PLAN.md)
+
+| Key | Range | Effect |
+| --- | --- | --- |
+| `selfplay.opening_book`, `selfplay.opening_fraction` | path, [0, 1] | Training book (§7). Relative paths resolve from the repository root. Distributed plans add `opening_book_sha256`, and workers refuse a different file. |
+| `train.value_lambda` | [0, 1] | Self-play WDL target = λ-return in WDL space: `T_last = onehot(z)`, `T_t = flip((1-λ)·softq(q_{t+1}) + λ·T_{t+1})`, `flip([L,D,W]) = [W,D,L]`, then the usual `q_ratio` blend. Human rows keep one-hot targets. |
+| `train.min_outcome_weight` | [0, 1] | Refuse a λ < 1 run whose mean outcome weight `λ^(n-1-t)·(1-q_ratio)` over self-play rows is lower (trainer default 0.1). |
+| `train.priority` | `alpha > 0`, `mix` ∈ [0, 1] (0.5), `beta ≥ 0` (1.0) | Score self-play rows with the initial network: `KL(π_visits ‖ p_net) + |v_net − z|`. Sample `p = (1-mix)/N + mix·prio^α/Σ`. Weight each row's loss by `(N·p)^(-β)/max`. |
+| `window.recency_decay` | (0, 1] | Below 1, one self-play source per generation with weight ∝ `rows · decay^age`, summing to the self-play share. |
+| `window.supervised_value_weight` | ≥ 0 | Multiplies the WDL loss of human rows. The mean stays over batch rows, and the policy loss is unchanged. |
+
+The trainer records non-default options, `outcome_weight` and `priority_summary` in the history metadata and `train.json`. Every run also records `value_drift`, the human-validation and (when given) self-play-holdout Brier change from step 0. It sets `alarm` when either rises by more than `--drift-tolerance` (default 0.01) and prints a warning.
+
+**Comparison recipes and racing.** `experiment.py plan --recipes FILE` freezes named single-letter trials with `blocks`, `q_ratio` (required), `human` (`base`/`extra`), `steps` and the options above (`value_lambda`, `min_outcome_weight`, `priority`, `recency_decay`, `supervised_value_weight`). Plans without recipes keep the legacy A–D table and signatures. `experiment.py race --control X --candidates Y Z …` runs successive elimination on the benchmark book (`pipeline/racing.py`). Each round, every surviving candidate plays the same fresh colour-swapped openings against the control (seed `generation·10^6 + 600,000`). The control is an arm with score 0.5. An arm is dropped when its profile-likelihood upper bound (`--confidence`, default 0.95) falls below the best lower bound. Ties at the budget go to the earliest arm in the order control, then candidates as listed. Blocks are saved under `race/` and reused. The race never promotes.
 
 ## 11. Planned UCI extensions (Phase 10)
 The current UCI loop runs synchronously and accepts `go nodes N` and `go movetime MS`. The following extensions are Phase 10 acceptance criteria.

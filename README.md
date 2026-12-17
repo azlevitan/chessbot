@@ -11,7 +11,7 @@ and self-play, then tests each candidate against the current best model.
 
 **Continuing the existing run?** [Start with the Codex handoff](docs/HANDOFF.md)
 before changing the checkout or starting the loop.
-[Results through Gen 5](docs/TRAINING_RESULTS.md) · [Gen 6 proposal](ROADMAP.md#generation-6-experiment)
+[Results through Gen 5](docs/TRAINING_RESULTS.md) · [Gen 6 proposal](ROADMAP.md#generation-6-experiment) · [Learning-process options](docs/RL_IMPROVEMENTS_PLAN.md)
 
 [Split self-play across a Mac, Colab and Kaggle](docs/DISTRIBUTED_SELFPLAY.md)
 

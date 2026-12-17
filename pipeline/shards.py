@@ -11,6 +11,7 @@ import subprocess
 import zipfile
 
 from config import DEFAULTS, normalize_config
+import learning
 from run_layout import REPO_ROOT, generation_dir, read_json
 
 WORKERS = ("mac", "colab", "kaggle")
@@ -39,7 +40,8 @@ def implementation():
     # Independent of executable bits and unrelated files in a local checkout.
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "engine/Cargo.toml", "engine/Cargo.lock",
-         "engine/data/openings.txt", "engine/src/*.rs", ":(glob)pipeline/*.py"],
+         "engine/data/openings.txt", "engine/data/selfplay_openings.txt",
+         "engine/data/benchmark.txt", "engine/src/*.rs", ":(glob)pipeline/*.py"],
         cwd=REPO_ROOT, text=True)
     paths = [name for name in tracked.split("\0") if name]
     return digest(canonical({name: digest((REPO_ROOT / name).read_bytes()) for name in paths}))
@@ -48,7 +50,7 @@ def implementation():
 def settings(cfg):
     # normalize_config preserves unknown properties. Only ship engine inputs.
     sp = cfg["selfplay"]
-    allowed = set(DEFAULTS["selfplay"]) | {"infer_batch"}
+    allowed = set(DEFAULTS["selfplay"]) | {"infer_batch", *learning.OPENING_KEYS}
     return {k: v for k, v in sp.items() if k in allowed and v is not None}
 
 
@@ -90,7 +92,9 @@ def make_plan(run, state, workers):
             "state_sha256": digest(canonical(state)), "generation": gen, "incumbent": best,
             "model_sha256": digest(model.read_bytes()), "seed": cfg["seed"], "selfplay": sp,
             "threshold": state["resign_threshold"], "workers": workers,
-            "owners": [workers[i % len(workers)] for i in range(n)]}
+            "owners": [workers[i % len(workers)] for i in range(n)],
+            **({"opening_book_sha256": learning.book_digest(sp["opening_book"])}
+               if sp.get("opening_book") is not None else {})}
 
 
 def expected(plan, index):
@@ -99,7 +103,8 @@ def expected(plan, index):
     return {"format": "chessbot-chunk-v1", "kind": "selfplay", "model": "model.onnx",
             "games": min(size, sp["games"] - index * size),
             "seed": plan["generation"] * 1_000_000 + plan["seed"] + 1000 * index,
-            **{k: sp[k] for k in ("sims", "max_plies", "temp_plies")}}
+            **{k: sp[k] for k in ("sims", "max_plies", "temp_plies")},
+            **learning.opening_expected(sp, plan.get("opening_book_sha256"))}
 
 
 def member(z, name, limit):

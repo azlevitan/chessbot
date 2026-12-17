@@ -8,6 +8,7 @@ from pathlib import Path
 
 from run_layout import read_json
 from pairing import CAPACITY
+import learning
 
 
 DEFAULTS = {
@@ -126,6 +127,7 @@ def _validate(cfg: dict) -> None:
     for field in ("alpha", "beta"):
         if not 0 < match[field] < 1:
             raise ValueError(f"match.{field} must be strictly between 0 and 1")
+    learning.validate(cfg)
 
 
 def normalize_config(values: dict) -> dict:

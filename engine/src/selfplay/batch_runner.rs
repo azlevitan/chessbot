@@ -6,6 +6,7 @@ use anyhow::{ensure, Result};
 use rand::{rngs::StdRng, SeedableRng};
 
 use super::driver::GameDriver;
+use super::openings::SelfPlayBook;
 use super::progress::{ProgressPhase, ProgressSnapshot};
 use super::{GameRecord, SelfPlayConfig};
 use crate::nn::{evaluate_boards, Evaluator};
@@ -89,6 +90,21 @@ pub fn run_games_with_progress(
     seed: u64,
     cfg: &SelfPlayConfig,
     opts: BatchOptions,
+    emit: impl FnMut(u32, GameRecord) -> Result<()>,
+    observe: impl FnMut(ProgressSnapshot),
+) -> Result<()> {
+    run_games_with_book(eval, games, seed, cfg, opts, None, emit, observe)
+}
+
+/// As `run_games_with_progress`, optionally starting games from a training book.
+#[allow(clippy::too_many_arguments)]
+pub fn run_games_with_book(
+    eval: &mut dyn Evaluator,
+    games: u32,
+    seed: u64,
+    cfg: &SelfPlayConfig,
+    opts: BatchOptions,
+    book: Option<&SelfPlayBook>,
     mut emit: impl FnMut(u32, GameRecord) -> Result<()>,
     mut observe: impl FnMut(ProgressSnapshot),
 ) -> Result<()> {
@@ -102,7 +118,7 @@ pub fn run_games_with_progress(
     while emitted < games {
         while next < games && drivers.len() < opts.parallel {
             let rng = StdRng::seed_from_u64(seed.wrapping_add(next as u64));
-            drivers.push_back(GameDriver::new(cfg, rng)?);
+            drivers.push_back(GameDriver::with_book(cfg, rng, book)?);
             next += 1;
         }
         refresh(&mut progress, &drivers, next, emitted, emitted_plies);

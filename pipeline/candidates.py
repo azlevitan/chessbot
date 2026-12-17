@@ -1,5 +1,7 @@
 """Freeze comparable training inputs and seal candidate artifacts outside the run."""
+import math
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,12 +13,52 @@ from run_layout import generation_dir, read_json, write_json_atomic
 from shards import canonical, digest, require, revision, verify_import
 from stage_support import flags, training_process
 from window import select_window, train_args, training_seed
+import learning
 
 TRIALS = {"A": (6, .30), "B": (6, .10), "C": (8, .10), "D": (6, .10)}
+RECIPE_KEYS = {"blocks", "q_ratio", "human", "steps", "value_lambda", "min_outcome_weight",
+               "supervised_value_weight", "recency_decay", "priority"}
+
+
+def normalize_recipes(recipes, cfg, extra):
+    """Validate named trial recipes and fill defaults, so the plan freezes every field.
+
+    Names are single capital letters so screening pairs such as "EA" stay unambiguous.
+    """
+    require(isinstance(recipes, dict) and 1 <= len(recipes) <= 26, "recipes must map 1-26 names")
+    result = {}
+    for name, recipe in recipes.items():
+        require(isinstance(name, str) and re.fullmatch(r"[A-Z]", name) is not None,
+                f"recipe name {name!r} must be one capital letter")
+        require(isinstance(recipe, dict) and set(recipe) <= RECIPE_KEYS,
+                f"recipe {name} has unknown fields {sorted(set(recipe) - RECIPE_KEYS)}")
+        full = {"blocks": 6, "human": "base", "steps": cfg["train"]["steps"], **recipe}
+        require(full["blocks"] in (6, 8), f"recipe {name}: blocks must be 6 or 8")
+        require(full["human"] in ("base", "extra"), f"recipe {name}: human must be base or extra")
+        require(full["human"] == "base" or extra, f"recipe {name} requires the extra human pool")
+        require(type(full["steps"]) is int and full["steps"] >= 1, f"recipe {name}: steps must be positive")
+        ratio = full.get("q_ratio")
+        require(type(ratio) in (int, float) and math.isfinite(ratio) and 0 <= ratio <= 1,
+                f"recipe {name}: q_ratio in [0, 1] is required")
+        probe = {"selfplay": {}, "train": {k: full[k] for k in ("value_lambda", "min_outcome_weight",
+                                                                 "priority") if k in full},
+                 "window": {k: full[k] for k in ("recency_decay", "supervised_value_weight") if k in full}}
+        learning.validate(probe)
+        result[name] = full
+    return result
+
+
+def recipe(plan, name):
+    """Recipe for a trial, including legacy A-D plans without recipes."""
+    if "recipes" in plan:
+        return plan["recipes"][name]
+    blocks, ratio = plan["trials"][name]
+    return {"blocks": blocks, "q_ratio": ratio, "human": "extra" if name == "D" else "base",
+            "steps": plan["config"]["train"]["steps"]}
 FILES = ("model.pt", "model.onnx", "train_history.jsonl", "train.json")
 
 
-def freeze(run, state, pool):
+def freeze(run, state, pool, recipes=None):
     """Require a fully verified distributed import. Never regenerate self-play."""
     gen, best = state["current_gen"], state["best_gen"]
     require(state["stage"] == "selfplay" and best < gen, "expected a fresh import before running loop.py")
@@ -50,14 +92,22 @@ def freeze(run, state, pool):
     require(all(not p.samefile(holdout) for p in replay), "holdout aliases replay")
     base_hashes, val_hashes = fingerprints(train), fingerprints(val)
     extra = verified_extra(pool, base_hashes, val_hashes) if pool else []
-    return dict(format="chessbot-comparison-v1", revision=revision(), run=str(run),
+    if recipes is not None:
+        recipes = normalize_recipes(recipes, cfg, extra)
+        trials = {name: [r["blocks"], r["q_ratio"]] for name, r in recipes.items()}
+    else:
+        trials = {k: list(v) for k, v in TRIALS.items() if k != "D" or extra}
+    plan = dict(format="chessbot-comparison-v1", revision=revision(), run=str(run),
                 generation=gen, incumbent=best, checkpoint=sha(champion / "model.pt"),
                 config=cfg, seed=training_seed(cfg, gen), holdout=str(holdout),
                 replay=list(map(str, replay)), replay_hashes=fingerprints(replay+[holdout]),
                 human=list(map(str, train)), original_count=count, validation=val_hashes,
                 original=base_hashes, extra=list(map(str, extra)),
                 pool=str(pool) if pool else None, pool_hash=sha(pool/"manifest.json") if pool else None,
-                trials={k:list(v) for k, v in TRIALS.items() if k != "D" or extra})
+                trials=trials)
+    if recipes is not None:
+        plan["recipes"] = recipes  # absent from legacy plans, preserving their signatures
+    return plan
 
 
 def signature(plan):
@@ -87,13 +137,20 @@ def training_record(folder, plan, name):
 def train_pending(work, pending, plan, name):
     run, cfg = Path(plan["run"]), plan["config"]["train"]
     init = generation_dir(run, plan["incumbent"]) / "model.pt"
-    human = plan["human"] + (plan["extra"] if name == "D" else [])
-    blocks, ratio = plan["trials"][name]
-    print(f"Training {name}, {blocks} blocks, q_ratio={ratio}", flush=True)
+    spec = recipe(plan, name)
+    human = plan["human"] + (plan["extra"] if spec["human"] == "extra" else [])
+    blocks, ratio = spec["blocks"], spec["q_ratio"]
+    cfg = dict(cfg, steps=spec["steps"])
+    print(f"Training {name}, {blocks} blocks, q_ratio={ratio}, {spec['steps']} steps", flush=True)
+    sources = trial_sources(plan, spec, human)
+    options = learning.train_flags(
+        {"train": {k: spec[k] for k in ("value_lambda", "min_outcome_weight", "priority") if k in spec},
+         "window": {k: spec[k] for k in ("supervised_value_weight",) if k in spec}},
+        sources, {len(sources) - 1})
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         stage = Path(tmp) / name
         stage.mkdir()
-        training_process("train.py", *train_args([(plan["replay"], .5), (human, .5)]),
+        training_process("train.py", *train_args(sources), *options,
                          "--init", init, "--out", stage / "model.pt",
                          "--val", run / "supervised_val", "--selfplay-val", plan["holdout"],
                          "--seed", plan["seed"], "--q-ratio", ratio,
@@ -109,6 +166,16 @@ def train_pending(work, pending, plan, name):
         write_json_atomic(stage/"trained.json", training_record(stage, plan, name))
         stage.rename(pending)
     print(f"Saved {name} before export in {pending}", flush=True)
+
+
+def trial_sources(plan, spec, human):
+    """50/50 replay and human sources; optional recency split of the frozen replay list."""
+    replay = [Path(p) for p in plan["replay"]]
+    decay = spec.get("recency_decay", 1.0)
+    if decay < 1:
+        counts = [read_json(p.with_suffix(".json"))["samples"] for p in replay]
+        return [*learning.recency_sources(replay, counts, .5, decay), (human, .5)]
+    return [(plan["replay"], .5), (human, .5)]
 
 
 def export_pending(work, pending, plan, name):
@@ -186,7 +253,7 @@ def install_selection(run, target, state):
     champion = generation_dir(run, state["best_gen"])
     require(plan["run"] == str(run) and plan["generation"] == state["current_gen"]
             and plan["incumbent"] == state["best_gen"] and plan["checkpoint"] == sha(champion/"model.pt")
-            and plan["config"] == normalize_config(state["config"]) and name in TRIALS,
+            and plan["config"] == normalize_config(state["config"]) and name in plan["trials"],
             "run changed after selection")
     require(selection == dict(work=str(work), **checked(work, plan, name)), "selection receipt changed")
     with tempfile.TemporaryDirectory(dir=target) as tmp:

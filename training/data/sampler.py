@@ -15,7 +15,10 @@ class WeightedSourceSampler(Sampler[int]):
     def __init__(
         self, source_ranges: list[tuple[int, int]], weights: list[float],
         num_samples: int, seed: int, *, track_draws: bool = False,
+        row_probabilities: dict[int, np.ndarray] | None = None,
     ):
+        """``row_probabilities`` maps a source index (caller order) to a
+        distribution over that source's rows; other sources stay uniform."""
         self.num_samples = index(num_samples)
         self.seed = index(seed)
         if self.num_samples < 0 or self.seed < 0:
@@ -25,17 +28,20 @@ class WeightedSourceSampler(Sampler[int]):
             raise ValueError("one weight is required per source range")
         if not np.all(np.isfinite(weights)) or np.any(weights < 0):
             raise ValueError("weights must be finite and nonnegative")
-        ranges, active_weights = [], []
-        for (start, end), weight in zip(source_ranges, weights):
+        row_probabilities = row_probabilities or {}
+        ranges, active_weights, cdfs = [], [], []
+        for number, ((start, end), weight) in enumerate(zip(source_ranges, weights)):
             start, end = index(start), index(end)
             if not 0 <= start <= end <= np.iinfo(np.int64).max:
                 raise ValueError("source ranges must satisfy 0 <= start <= end <= int64 max")
             if start < end and weight > 0:
                 ranges.append((start, end))
                 active_weights.append(weight)
+                cdfs.append(self._cdf(row_probabilities.get(number), end - start))
         if self.num_samples and not ranges:
             raise ValueError("sampling requires a nonempty source with positive weight")
         self._ranges = ranges
+        self._cdfs = cdfs
         self.track_draws = track_draws
         self.draw_counts: list[dict] = []
         self._weights = np.asarray(active_weights, dtype=np.float64)
@@ -43,6 +49,18 @@ class WeightedSourceSampler(Sampler[int]):
             # Scale first so even very large finite weights normalize safely.
             self._weights /= self._weights.max()
             self._weights /= self._weights.sum()
+
+    @staticmethod
+    def _cdf(probs, rows: int):
+        if probs is None:
+            return None
+        probs = np.asarray(probs, dtype=np.float64)
+        if probs.shape != (rows,) or not np.all(np.isfinite(probs)) or np.any(probs < 0):
+            raise ValueError("row probabilities must be finite, nonnegative and cover the source")
+        cdf = np.cumsum(probs)
+        if cdf[-1] <= 0:
+            raise ValueError("row probabilities must have a positive sum")
+        return cdf / cdf[-1]
 
     def __len__(self) -> int:
         return self.num_samples
@@ -62,7 +80,12 @@ class WeightedSourceSampler(Sampler[int]):
             indices = np.empty(n, dtype=np.int64)
             for i, (start, end) in enumerate(self._ranges):
                 mask = sources == i
-                values = rows[i].integers(start, end, size=np.count_nonzero(mask))
+                count = np.count_nonzero(mask)
+                if self._cdfs[i] is None:
+                    values = rows[i].integers(start, end, size=count)
+                else:
+                    drawn = np.searchsorted(self._cdfs[i], rows[i].random(count), side="right")
+                    values = start + np.minimum(drawn, end - start - 1)
                 if self.track_draws:
                     self.draw_counts[i]["draws"] += len(values)
                     seen[i][values - start] = True

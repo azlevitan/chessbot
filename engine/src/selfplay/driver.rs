@@ -7,6 +7,7 @@ use rand::rngs::StdRng;
 use rand::Rng;
 
 use super::game::game_over;
+use super::openings::SelfPlayBook;
 use super::resign::ResignTracker;
 use super::{GameRecord, PlyRecord, SelfPlayConfig, Termination};
 use crate::cli::bin_writer::GameResult;
@@ -25,15 +26,34 @@ pub struct GameDriver {
     move_start: u32,
     finished: Option<(GameResult, Termination)>,
     resign: ResignTracker,
+    from_book: bool,
 }
 
 impl GameDriver {
-    pub fn new(cfg: &SelfPlayConfig, mut rng: StdRng) -> Result<Self> {
+    pub fn new(cfg: &SelfPlayConfig, rng: StdRng) -> Result<Self> {
+        Self::with_book(cfg, rng, None)
+    }
+
+    /// Without a book the RNG stream is identical to `new`. With one, a second
+    /// draw follows the playthrough draw and may select a line to play unsearched.
+    pub fn with_book(cfg: &SelfPlayConfig, mut rng: StdRng, book: Option<&SelfPlayBook>) -> Result<Self> {
         cfg.validate()?;
         // Exactly one draw before any search, including when resignation is disabled.
         let playthrough = rng.gen::<f32>() < cfg.resign_playthrough;
-        let board = Board::default();
-        let history = vec![board.hash()];
+        let mut board = Board::default();
+        let mut history = vec![board.hash()];
+        let mut from_book = false;
+        if let Some(book) = book {
+            ensure!(!book.is_empty(), "self-play opening book is empty");
+            if f64::from(rng.gen::<f32>()) < book.fraction {
+                for &mv in book.line(rng.gen_range(0..book.len())) {
+                    ensure!(board.is_legal(mv), "illegal self-play opening move");
+                    board.play_unchecked(mv);
+                    history.push(board.hash());
+                }
+                from_book = true;
+            }
+        }
         Ok(Self {
             tree: SearchTree::new(board.clone(), &history, MAX_NODES),
             finished: game_over(&board, &history, 0, cfg),
@@ -44,6 +64,7 @@ impl GameDriver {
             plies: Vec::new(),
             move_start: 0,
             resign: ResignTracker::new(cfg.resign_threshold, cfg.resign_consecutive, playthrough),
+            from_book,
         })
     }
 
@@ -134,6 +155,7 @@ impl GameDriver {
             termination,
             playthrough: self.resign.is_playthrough(),
             would_resign: self.resign.would_resign(),
+            from_book: self.from_book,
         }
     }
 }

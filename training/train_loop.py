@@ -85,7 +85,8 @@ def train_steps(
         for group in optimizer.param_groups:
             group["lr"] = current_lr
         optimizer.zero_grad(set_to_none=True)
-        loss, p_loss, v_loss = total_loss(*model(batch["planes"]), batch, q_ratio=q_ratio)
+        loss, p_loss, v_loss = total_loss(*model(batch["planes"]), batch, q_ratio=q_ratio,
+                                          training_targets=True)
         if not torch.isfinite(loss):
             raise RuntimeError(f"nonfinite loss at step {step + 1}")
         loss.backward()

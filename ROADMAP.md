@@ -82,6 +82,57 @@ yet**. A future implementation should add tests alongside
 [pipeline/tests](pipeline/tests). Keep the shared encoding and M1 memory
 constraints in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Learning-process experiments
+
+**Implemented as opt-in options, not yet tested in play.** These come from
+Sutton & Barto's *Reinforcement Learning: An Introduction*. Each is off by
+default and changes nothing in existing runs. [Design and rationale](docs/RL_IMPROVEMENTS_PLAN.md) ·
+[Settings](SPEC.md#optional-learning-settings)
+
+Run them **after** the Gen 6 budget comparison, using its winner as the
+control. Change one variable per trial. A recipes file for one comparison,
+with a game average of about 97 self-play rows:
+
+```json
+{
+  "A": {"q_ratio": 0.10, "human": "extra"},
+  "E": {"q_ratio": 0.10, "human": "extra", "value_lambda": 0.97},
+  "F": {"q_ratio": 0.10, "human": "extra", "supervised_value_weight": 0.4},
+  "G": {"q_ratio": 0.10, "human": "extra", "recency_decay": 0.6},
+  "H": {"q_ratio": 0.10, "human": "extra", "priority": {"alpha": 0.6, "mix": 0.5, "beta": 1.0}}
+}
+```
+
+Add `"steps"` to every recipe once the Gen 6 budget is chosen. Then run:
+
+```bash
+"$PY" pipeline/experiment.py plan --run "$RUN" --work "$WORK" --pool "$POOL" --recipes recipes.json
+"$PY" pipeline/experiment.py train --run "$RUN" --work "$WORK"
+"$PY" pipeline/experiment.py race --run "$RUN" --work "$WORK" --control A --candidates E F G H
+```
+
+- [ ] **λ-return value targets (E).** Self-play chunks now list
+  `game_samples`, and older chunks are segmented from their start positions.
+  λ = 0.97 gives a mean outcome weight of about 0.29 at `q_ratio` 0.1.
+  The trainer refuses runs below 0.1. Compare self-play holdout Brier as
+  well as play.
+- [ ] **Down-weight human outcomes (F).** Human moves still teach the policy
+  at full weight.
+- [ ] **Recency-weighted replay (G).** Most relevant once 8k–12k updates reuse
+  the same replay.
+- [ ] **Prioritized replay (H).** Costs one forward pass over the replay rows
+  before training. Compare at equal elapsed time as well as equal updates.
+- [ ] **Exploring starts.** A self-play setting, not a training recipe. Set
+  `selfplay.opening_book` to `engine/data/selfplay_openings.txt` (1,117 lines
+  disjoint from both match books) with `opening_fraction` 0.15–0.2 for one
+  generation, then compare against a generation without it. Test it before
+  changing the 30 sampling plies.
+- [x] **Racing for selection.** `experiment.py race` replaces fixed 40-game
+  screens. List cheaper candidates first: unclear races keep the control or
+  the earliest survivor.
+- [x] **Drift alarm.** Every `train.json` has `value_drift`, and `experiment.py`
+  warns on alarms.
+
 ## Generation 5 experiments
 
 [Results and history](docs/TRAINING_RESULTS.md) · [Original runbook](docs/GEN5.md)
@@ -161,6 +212,9 @@ Keep the total training budget fixed for the first comparison.
 - [ ] Test one exploration change at a time. Compare 30 vs 40 plies of
   move sampling, then try 80% standard starts, 15% balanced opening lines
   and 5% selected middlegames or endgames. Keep match openings separate.
+  The balanced-opening part is available as `selfplay.opening_book`
+  ([above](#learning-process-experiments)). Middlegame and endgame starts
+  still need a position source.
 - [ ] Compare 400 simulations on every move with 400 on a quarter of moves
   and 100 on the rest. Train the policy on full searches and retain outcome
   supervision for all positions. Compare strength at equal elapsed time.

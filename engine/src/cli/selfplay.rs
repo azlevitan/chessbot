@@ -1,10 +1,12 @@
 //! `engine selfplay [--model <onnx>|uniform] --games <N> --sims 200 --out <bin>
 //!  [--seed S] [--max-plies P] [--temp-plies T] [--no-reuse] [--ep auto|cpu|coreml|cuda] [--threads T]
 //!  [--parallel P] [--leaf-batch K] [--infer-batch N]
-//!  [--resign-threshold -0.95] [--resign-consecutive 3] [--resign-playthrough 0.1]`
+//!  [--resign-threshold -0.95] [--resign-consecutive 3] [--resign-playthrough 0.1]
+//!  [--opening-book FILE --opening-fraction F]`
 //!
 //! Root Dirichlet noise (alpha = 0.3, eps = 0.25) at every move. Each game is
-//! flushed in game-index order; game `i` uses seed `S + i`.
+//! flushed in game-index order; game `i` uses seed `S + i`. With a training
+//! book, a fraction `F` of games start from a random book line played unsearched.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,7 +17,8 @@ use super::chunk_writer::ChunkWriter;
 use crate::nn::infer_opts::InferOptions;
 use crate::nn::ort_infer::load_evaluator;
 use crate::nn::Evaluator;
-use crate::selfplay::batch_runner::{run_games_with_progress, BatchOptions};
+use crate::selfplay::batch_runner::{run_games_with_book, BatchOptions};
+use crate::selfplay::openings::SelfPlayBook;
 use crate::selfplay::progress::{ProgressPhase, ProgressReporter};
 use crate::selfplay::stats::SelfPlayStats;
 use crate::selfplay::{game_samples, SelfPlayConfig};
@@ -28,6 +31,7 @@ pub struct SelfPlayArgs {
     pub seed: u64,
     pub cfg: SelfPlayConfig,
     pub batch: BatchOptions,
+    pub book: Option<SelfPlayBook>,
 }
 
 fn parse_num<T: std::str::FromStr>(it: &mut std::slice::Iter<String>, flag: &str) -> Result<T> {
@@ -44,6 +48,7 @@ pub fn parse_args(args: &[String]) -> Result<SelfPlayArgs> {
     let mut batch = BatchOptions::default();
     let mut infer_opts = InferOptions::default();
     let (mut model, mut out, mut games, mut seed) = (None, None, 1u32, None);
+    let (mut book_path, mut fraction): (Option<PathBuf>, Option<f64>) = (None, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -69,10 +74,19 @@ pub fn parse_args(args: &[String]) -> Result<SelfPlayArgs> {
             "--resign-consecutive" => cfg.resign_consecutive = parse_num(&mut it, arg)?,
             "--resign-playthrough" => cfg.resign_playthrough = parse_num(&mut it, arg)?,
             "--no-reuse" => cfg.reuse = false,
+            "--opening-book" => {
+                book_path = Some(it.next().context("--opening-book requires a path")?.into())
+            }
+            "--opening-fraction" => fraction = Some(parse_num(&mut it, arg)?),
             other => bail!("unknown argument for selfplay: {other}"),
         }
     }
     batch.validate(&cfg)?;
+    let book = match (book_path, fraction) {
+        (Some(path), Some(fraction)) => Some(SelfPlayBook::load(&path, fraction)?),
+        (None, None) => None,
+        _ => bail!("--opening-book and --opening-fraction must be given together"),
+    };
     let seed = seed.unwrap_or_else(|| {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -86,6 +100,7 @@ pub fn parse_args(args: &[String]) -> Result<SelfPlayArgs> {
         seed,
         cfg,
         batch,
+        book,
     })
 }
 
@@ -106,9 +121,23 @@ pub fn generate(
         "uniform",
         BatchOptions::default(),
         None,
+        None,
     )
 }
 
+/// As `generate`, starting a fraction of games from a training opening book.
+pub fn generate_with_book(
+    eval: &mut dyn Evaluator,
+    games: u32,
+    seed: u64,
+    cfg: &SelfPlayConfig,
+    out: &Path,
+    book: &SelfPlayBook,
+) -> Result<u64> {
+    generate_with_model(eval, games, seed, cfg, out, "uniform", BatchOptions::default(), None, Some(book))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn generate_with_model(
     eval: &mut dyn Evaluator,
     games: u32,
@@ -118,12 +147,13 @@ fn generate_with_model(
     model: &str,
     batch: BatchOptions,
     progress: Option<&ProgressReporter>,
+    book: Option<&SelfPlayBook>,
 ) -> Result<u64> {
     batch.validate(cfg)?;
     let mut writer = ChunkWriter::create(out)?;
     let mut stats = SelfPlayStats::default();
     let start = Instant::now();
-    run_games_with_progress(eval, games, seed, cfg, batch, |i, game| {
+    run_games_with_book(eval, games, seed, cfg, batch, book, |i, game| {
         for s in &game_samples(&game) {
             writer.write(s)?;
         }
@@ -145,7 +175,7 @@ fn generate_with_model(
             reporter.update(snapshot);
         }
     })?;
-    let count = writer.finish(stats.sidecar(model, seed, cfg))?;
+    let count = writer.finish(stats.sidecar_with_book(model, seed, cfg, book))?;
     if let Some(reporter) = progress { reporter.set_phase(ProgressPhase::Complete); }
     Ok(count)
 }
@@ -179,6 +209,7 @@ pub fn run(args: &[String]) -> Result<()> {
         &model,
         a.batch,
         Some(&progress),
+        a.book.as_ref(),
     ).map_err(|error| {
         progress.set_phase(ProgressPhase::Failed);
         error

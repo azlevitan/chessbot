@@ -1,6 +1,7 @@
 """Compare candidates on a single distributed import before running loop.py."""
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from loop import validate_state
 from loop_lock import LoopLockError, run_lock
 import paired
 import pairing
+import racing
 from run_layout import ENGINE_BIN, ENGINE_DIR, REPO_ROOT, read_json, read_run_json, write_json_atomic
 from shards import require
 from stage_support import flags
@@ -62,6 +64,60 @@ def screen(engine, work, plan, match, games, *, diagnostic=None, results=None):
           "Screen only. No promotion decision.")
 
 
+def race(engine, work, plan, control, names, *, block_pairs, max_pairs, confidence):
+    """Successive elimination against one control on the benchmark book (screen only)."""
+    for name in (control, *names):
+        require(name in plan["trials"], f"candidate {name} unavailable in this plan")
+    book = BOOK.read_bytes()
+    cfg = plan["config"]
+    settings = cfg["match"]
+    seed = plan["generation"] * 1_000_000 + 600_000
+    folder = work / "race"
+    folder.mkdir(exist_ok=True)
+    control_model = str(work/control/"model.onnx")
+    control_hash = candidates.checked(work, plan, control)["files"]["model.onnx"]
+
+    def play_block(name, offset, pairs):
+        model = str(work/name/"model.onnx")
+        hashes = [candidates.checked(work, plan, name)["files"]["model.onnx"], control_hash]
+        output = folder / f"{name}{control}-{offset:03d}-{pairs:03d}.json"
+        if output.exists():
+            record = read_json(output)
+            require(record["models"] == hashes, "raced candidates changed")
+        else:
+            with tempfile.TemporaryDirectory(dir=work) as tmp:
+                result = Path(tmp) / "match.json"
+                started = time.monotonic()
+                subprocess.run([engine, "match", "--a", model, "--b", control_model, "--out", result,
+                                "--openings", BOOK, "--games", str(2 * pairs), "--seed", str(seed),
+                                "--opening-offset", str(offset),
+                                *flags(settings, ("sims", "batch", "max_plies")),
+                                *flags(_inference(cfg), ("ep", "threads", "infer_batch"))], check=True)
+                record = dict(models=hashes, match=read_json(result), seconds=time.monotonic()-started)
+                write_json_atomic(output, record)
+        scores = pairing.validate(record["match"], games=2 * pairs, offset=offset, seed=seed,
+                                  max_plies=settings["max_plies"], a=model, b=control_model,
+                                  sims=settings["sims"], batch=settings["batch"], book=book)
+        print(f"{name} vs {control}, openings {offset}-{offset + pairs - 1}: "
+              f"{sum(scores) / (4 * pairs):.1%}", flush=True)
+        return scores
+
+    report = racing.race(play_block, list(names), block_pairs=block_pairs, max_pairs=max_pairs,
+                         book_pairs=len(book.splitlines()), confidence=confidence)
+    report.update(control=control, seed=seed)
+    for name in (control, *names):
+        drift = read_json(work/name/"train.json").get("value_drift", {})
+        if drift.get("alarm"):
+            print(f"WARNING: {name} flagged value-head drift: {drift}", flush=True)
+            report.setdefault("drift_alarms", []).append(name)
+    write_json_atomic(folder / f"race-{control}-{''.join(names)}.json", report)
+    winner = control if report["winner"] == racing.CONTROL else report["winner"]
+    print(f"Race after {report['pairs']} pairs each: {winner} "
+          f"({'decided' if report['decided'] else 'budget reached, earliest survivor'}). "
+          "Screen only. No promotion decision.", flush=True)
+    return report
+
+
 def verify_plan(plan, fresh):
     if fresh == plan:
         return
@@ -97,7 +153,8 @@ def compare(args):
     if args.action == "plan":
         require(not work.exists(), "use a fresh comparison directory")
         pool = args.pool.resolve() if args.pool else None
-        plan = candidates.freeze(run, state, pool)
+        recipes = read_json(args.recipes) if args.recipes else None
+        plan = candidates.freeze(run, state, pool, recipes)
         work.mkdir(parents=True)
         write_json_atomic(path, plan)
         print(f"Generation {plan['generation']}, incumbent {plan['incumbent']}, "
@@ -106,19 +163,27 @@ def compare(args):
         return
     plan = read_json(path)
     pool = Path(plan["pool"]) if plan["pool"] else None
-    verify_plan(plan, candidates.freeze(run, state, pool))
+    verify_plan(plan, candidates.freeze(run, state, pool, plan.get("recipes")))
     if args.action == "train":
         for name in args.candidates or plan["trials"]:
             row = candidates.train_one(work, plan, name)
-            replay, human = row["draw_counts"]
-            print(f"{name}: {row['sources'][1]['samples']:,} human, "
-                  f"{row['sources'][0]['samples']:,} self-play records. "
+            *replay, human = row["draw_counts"]
+            print(f"{name}: {row['sources'][-1]['samples']:,} human, "
+                  f"{sum(s['samples'] for s in row['sources'][:-1]):,} self-play records. "
                   f"Distinct records drawn: {human['distinct']:,} human, "
-                  f"{replay['distinct']:,} self-play. "
+                  f"{sum(r['distinct'] for r in replay):,} self-play. "
                   f"Holdout Brier human {row['val']['wdl_brier']:.4f}, "
                   f"self-play {row['selfplay_val']['wdl_brier']:.4f}", flush=True)
+            if row.get("value_drift", {}).get("alarm"):
+                print(f"WARNING: {name} value-head drift {row['value_drift']}", flush=True)
+    elif args.action == "race":
+        race(args.engine.resolve(), work, plan, args.control, args.candidates,
+             block_pairs=args.block_pairs, max_pairs=args.max_pairs, confidence=args.confidence)
     elif args.action == "screen":
         pairs = args.pairs or (["BA","CB","DB"] if pool else ["BA","CB"])
+        for match in pairs:
+            require(re.fullmatch(r"[A-Z]{2}", match) and match[0] != match[1]
+                    and set(match) <= set(plan["trials"]), f"invalid screening pair {match}")
         if args.diagnostic:
             import screen_only
             return screen_only.run(screen, args.engine.resolve(), work, plan, pairs, args.games)
@@ -131,22 +196,32 @@ def compare(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for action in ("plan", "train", "screen", "select"):
+    for action in ("plan", "train", "screen", "race", "select"):
         cmd = sub.add_parser(action)
         cmd.add_argument("--run", type=Path, required=True)
         cmd.add_argument("--work", type=Path, required=True)
         if action == "plan":
             cmd.add_argument("--pool", type=Path, help="expanded Elite pool for D")
+            cmd.add_argument("--recipes", type=Path,
+                             help="JSON object of named trial recipes (default: legacy A-D)")
         elif action == "train":
-            cmd.add_argument("--candidates", nargs="+", choices=list(candidates.TRIALS))
+            cmd.add_argument("--candidates", nargs="+", help="trial names (default: all)")
+        elif action == "race":
+            cmd.add_argument("--engine", type=Path, default=ENGINE_BIN)
+            cmd.add_argument("--control", required=True)
+            cmd.add_argument("--candidates", nargs="+", required=True,
+                             help="challengers, cheapest first: earlier wins unclear races")
+            cmd.add_argument("--block-pairs", type=int, default=10)
+            cmd.add_argument("--max-pairs", type=int, default=50)
+            cmd.add_argument("--confidence", type=float, default=0.95)
         elif action == "screen":
             cmd.add_argument("--engine", type=Path, default=ENGINE_BIN)
-            cmd.add_argument("--pairs", nargs="+", choices=["BA", "CB", "DB", "DC", "CA", "DA"])
+            cmd.add_argument("--pairs", nargs="+", help="two-letter pairs, scoring side first")
             cmd.add_argument("--games", type=int, default=40)
             cmd.add_argument("--diagnostic", action="store_true",
                              help="allow bounded synthetic drift for isolated matches only")
         else:
-            cmd.add_argument("--candidate", required=True, choices=list(candidates.TRIALS))
+            cmd.add_argument("--candidate", required=True)
             cmd.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:

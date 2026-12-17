@@ -69,7 +69,7 @@ fn audit_counts_a_false_positive_only_when_the_first_would_be_resigner_did_not_l
             let mut one = SelfPlayStats::default();
             let game = GameRecord {
                 plies: Vec::new(), result, termination: Termination::PlyCap,
-                playthrough: tracker.is_playthrough(), would_resign: tracker.would_resign(),
+                playthrough: tracker.is_playthrough(), would_resign: tracker.would_resign(), from_book: false,
             };
             one.record(&game);
             let audit = one.sidecar("uniform", 0, &cfg);
@@ -80,11 +80,11 @@ fn audit_counts_a_false_positive_only_when_the_first_would_be_resigner_did_not_l
         // An audit game with no trigger contributes to the denominator only.
         stats.record(&GameRecord {
             plies: Vec::new(), result: GameResult::Draw, termination: Termination::PlyCap,
-            playthrough: true, would_resign: None,
+            playthrough: true, would_resign: None, from_book: false,
         });
         stats.record(&GameRecord {
             plies: Vec::new(), result: GameResult::Draw, termination: Termination::PlyCap,
-            playthrough: false, would_resign: None,
+            playthrough: false, would_resign: None, from_book: false,
         });
         let meta = stats.sidecar("uniform", 0, &cfg);
         assert_eq!(meta["games"], 5);

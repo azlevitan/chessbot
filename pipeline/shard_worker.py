@@ -14,6 +14,7 @@ import zipfile
 from shards import (canonical, digest, expected, load_bundle, output_name, read_results,
                     require, validate_chunk)
 from stage_support import flags
+import learning
 
 
 def parity(engine, work, width):
@@ -52,10 +53,14 @@ def run_chunk(engine, plan, i, provider, work):
     config = {**plan["selfplay"], "games": info["games"], "seed": info["seed"],
               "resign_threshold": plan["threshold"], "ep": provider}
     binary = work / f"chunk_{i:06}.bin"
+    if plan["selfplay"].get("opening_book") is not None:
+        require(learning.book_digest(plan["selfplay"]["opening_book"]) == plan["opening_book_sha256"],
+                "self-play opening book differs from the coordinator's")
     cmd = [str(engine), "selfplay", "--model", "model.onnx", "--out", binary.name,
            *flags(config, ("games", "seed", "sims", "parallel", "leaf_batch", "max_plies",
                            "temp_plies", "resign_consecutive", "resign_threshold",
-                           "resign_playthrough", "ep", "threads", "infer_batch"))]
+                           "resign_playthrough", "ep", "threads", "infer_batch")),
+           *learning.opening_flags(plan["selfplay"])]
     start = time.time()
     tic = time.monotonic()
     subprocess.run(cmd, check=True, cwd=work)
