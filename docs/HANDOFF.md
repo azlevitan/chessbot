@@ -1,31 +1,34 @@
-# Chessbot handoff for Generation 6
+# Chessbot handoff for Generation 7
 
-**Generation 5 is complete on the Mac.** The owner confirmed the saved
-decision, installed trial, ladder and report on checkout `a9ea98d`. The
-last observed state was **6 / 5 / selfplay**, resignation threshold −0.95,
-no loop lock and no Gen 6 directory. Skip the Gen 5 helper, import and loop.
-The live data is in the original Mac checkout under OneDrive.
+**Gen 6 is complete.** The original Mac checkout under OneDrive was at
+`aa244e9` (detached HEAD). The last observed state was `7 / 6 / selfplay`
+(current generation / champion / stage), seed 0, no loop lock and no
+`gen_0007` directory. Gen 7 had not started. Leave the loop stopped while
+planning the [next comparison](../ROADMAP.md#generation-7-proposal).
 
-| Verified item | Saved value |
+| Saved item | Value |
 | --- | --- |
-| Champion | D, 6 × 64, Q weight 0.10, 4,000 steps |
-| Match against Gen 4 | 80 games, 73.125%, LLR +3.812, `sprt_accept` |
-| Ladder relative to Gen 0 | +248.73 Elo, conditional interval [+178.02, +322.54] |
-| Anchors | 1.0 vs random and 1.0 vs material |
-| Gen 5 report | 116,501 self-play rows, final loss 2.61424, validation top-1 43.04% |
+| Champion | Gen 6 B, 6 × 64, 8,000 updates, batch 512, Q weight 0.10, 50/50 human and replay |
+| Against Gen 5 D | 55.75% in 200 games, LLR +1.733, promoted at the cap |
+| Ladder relative to Gen 0 | +288.86 Elo |
+| Report | 115,597 self-play rows, final loss 2.49914, human top-1 44.26%, both anchors 1.0 |
 
-**Next step** is the [Gen 6 runbook](GEN6.md). Recheck the current state
-before preparing any job. Preserve the original run, the untracked Mac
-files, the Elite pool, Gen 5 trials including `B.pending`, screening files,
-job receipts and Kaggle return. Keep private artifacts out of Git. No Gen 6
-games or budget results were reported at handoff.
+## Before starting Gen 7
 
-The run seed is 0. The Gen 5 plan confirmed batch 512, peak LR 0.001, weight
-decay 0.0001, 100 warmup steps and 500 steps per epoch. The saved ordinary
-training config still uses Q weight 0.30 and a zero human share at Gen 6.
-Use the explicit 50/50 collection override and budget comparison.
+1. Recheck the original checkout, `data_store/runs/main/run.json`, loop
+   lock and generation directories. Preserve any newer work and local edits.
+2. Verify the installed Gen 6 files against the hashes in
+   `gens/gen_0006/selection.json` and back up the run before changing models.
+   Preserve the Elite pool, Gen 5 and Gen 6 trials, screens, job receipts
+   and returned results outside Git.
+3. Use the saved B recipe as the reference for the control. Check the new
+   plan explicitly because ordinary loop defaults can differ from the trial.
+   Start a development branch before editing a detached checkout.
 
-[Training results](TRAINING_RESULTS.md) · [Roadmap](../ROADMAP.md#generation-6-experiment)
+The [Gen 6 runbook](GEN6.md) is historical. Skip all Gen 5 and Gen 6
+imports, selections and loop runs. C trained for 12,000 steps and remains
+in `C.pending`. Its export investigation is optional. See the
+[trial results](TRAINING_RESULTS.md#generation-6-budget-comparison).
 
 ---
 

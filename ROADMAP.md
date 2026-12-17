@@ -1,52 +1,34 @@
 # Roadmap
 
 The priority is **playing strength per hour while keeping the laptop
-available**. [Check the Mac run first](docs/HANDOFF.md). Generation 5
-candidate D won the Kaggle match. The Mac confirmed D as champion.
+available**. [Check the Mac run first](docs/HANDOFF.md). Gen 6 B is the saved champion.
 The eight-hour [M1 target](#m1-milestones) remains a separate benchmark.
 
 ## Generation 6 experiment
 
-**Implemented, awaiting live data.** Follow the [Gen 6 runbook](docs/GEN6.md)
-to test whether more training on the same data improves
-play enough to justify the extra time. D sampled about 6.2% of the 16M
-human rows. Replay saw much heavier reuse, so watch for overfitting there.
+**Complete.** [Gen 6 results](docs/TRAINING_RESULTS.md#generation-6-budget-comparison)
+and [runbook](docs/GEN6.md) document the comparison from Gen 5 D.
 
-| Trial | Updates | Positions at batch 512 | Expected human draws | Estimated training time |
-| --- | ---: | ---: | ---: | ---: |
-| A, D settings (control) | 4,000 | 2,048,000 | 1,024,000 | 13 min |
-| B, double | 8,000 | 4,096,000 | 2,048,000 | 26 min |
-| C, triple | 12,000 | 6,144,000 | 3,072,000 | 39 min |
+- [x] Freeze the three recipes and train A, B and C independently on the
+  same sources for 4,000, 8,000 and 12,000 updates respectively.
+- [x] Screen B against A and select B. C finished training but has no
+  published ONNX model or recorded screen against A.
+- [x] Promote B at the 200-game cap with 55.75% against D. The estimated
+  +40.13 Elo interval includes zero. The match leaves the relative strength
+  of the three training budgets unresolved.
 
-Times extrapolate from D's 785 seconds on the Mac and exclude export and
-matches. Draws include repeats. Start each run independently from the same
-Gen 5 checkpoint with fresh AdamW state. Use **6 × 64, Q weight 0.10,
-50% human positions from the combined 16,000,075 rows and 50% replay**.
-The owner verified the Gen 5 optimizer settings from its plan.
-The comparison uses a peak learning rate of 0.001, weight decay 0.0001, 100
-warmup updates and a cosine decay to 0.0001. Stretch the cosine schedule to
-each budget after the same warmup and record this choice. Comparing the first
-4,000 updates of a 12,000-step schedule would change the control.
+Optional follow-up includes reviewing C's parity report, preserving the B–A
+score and recording end-to-end wall time and GPU-hours from private logs.
+Keep any additional screens separate from the completed ladder decision.
 
-### Experiment checklist
+## Generation 7 proposal
 
-- [x] Confirm D's Mac publication and optimizer settings.
-- [x] Freeze versioned 4k/8k/12k recipes, ordered sources and holdouts.
-  Compare draw prefixes, step-zero and final metrics. Preserve Gen 5
-  receipts, pending recovery and strict parity.
-- [x] Add resumable GPU promotion with local preview, validated import
-  and loop-owned decisions. Test interrupted workers and imports on CPU.
-- [ ] Use one published revision on Mac and GPU hosts. Verify actual GPU
-  execution on both models in the new flow. Check quotas before launch.
-- [ ] Collect all 24 chunks at 400 simulations with 50% human sampling,
-  train the three independent challengers and compare holdout calibration,
-  sample reuse, time and memory.
-- [ ] Screen B and C against A on identical paired benchmark openings.
-  Repeat close comparisons with fresh seeds in separate experiments. Prefer
-  the shorter budget when evidence is unclear.
-- [ ] Play one eligible challenger against Gen 5 on the promotion book
-  and verify publication. Report elapsed wall time including setup and
-  transfers, GPU-hours separately, and the change in playing strength.
+Compare a fresh 6 × 64 control with an 8 × 64 challenger. Use B's 8,000
+updates as a provisional budget. Hold the training data, split, sampling,
+Q weight and optimizer schedule fixed. Specify how both models will be
+initialized before training. Evaluate at equal simulations and equal time,
+and report GPU throughput, Mac memory use and value calibration alongside
+playing strength. Keep Gen 6 B as the incumbent.
 
 ## Generation 5 experiments
 
@@ -117,10 +99,8 @@ Keep the total training budget fixed for the first comparison.
 
 ### Further self-play experiments
 
-- [ ] Revisit an 8 × 64 challenger using the winning training budget and
-  the same expanded pool as its 6 × 64 control. Compare predictions, GPU
-  self-play speed and playing strength at equal simulations and equal time.
-  Retain the smaller model if added depth costs more search than it gains.
+- [ ] Run the [depth comparison](#generation-7-proposal). Retain the smaller
+  model if added depth costs more search than it gains.
 - [ ] Refill finished game slots promptly on GPU workers. Measure real
   positions per batch and games per hour while preserving game seeds, output
   order and resumable chunks.
@@ -175,7 +155,7 @@ python pipeline/loop.py --run data_store/runs/main \
 ### Strength across generations
 
 - [x] Promote at least three generations after Generation 0. The reported
-  ladder rose through G1, G2 and G4 to +74.84 Elo.
+  ladder rose through G1, G2 and G4 to +74.84 Elo, then through G5 and G6 to +288.86 Elo.
 - [ ] Run a direct 200-game `pipeline/evaluate.py` match of the latest champion
   against Generation 0. The lower end of its 95% Elo interval should exceed zero.
 - [ ] Calibrate the latest champion against Stockfish and complete a 20-game
@@ -256,5 +236,6 @@ done
 | `c404bbd` | Colab and Kaggle CUDA self-play with resumable, verified chunks |
 | `863334f`, `a19b4a0` | Elite importer, Gen 5 trials and legacy zero-move game handling |
 | `e92bd70`, `a9ea98d` | Pending training recovery and isolated diagnostic screening |
+| `aa244e9` | Gen 6 budget comparison and resumable GPU promotion |
 
 The [README](README.md#verification) lists the current verification commands.

@@ -2,10 +2,23 @@
 
 [Mac state](HANDOFF.md) · [Results](TRAINING_RESULTS.md) · [Experiment design](../ROADMAP.md#generation-6-experiment)
 
-The owner verified Gen 5 on the Mac. Leave the Gen 5 job, result, trial
-directories and Elite pool intact. No Gen 6 games have been reported.
-The procedure below uses both hosted GPUs for self-play to leave the Mac
-available, then the Mac for training and screening and Kaggle for promotion.
+## Recorded outcome
+
+**Completed on revision `aa244e9`.** The Mac selected B (8,000 updates)
+and promoted it against Gen 5 D at 55.75% after 200 games. The saved state
+advanced to `7 / 6 / selfplay`. See the [trial comparison](TRAINING_RESULTS.md#generation-6-budget-comparison).
+
+A and B completed export. The trial directory contained `BA-40.json`.
+C completed 12,000 updates and retained `model.pt`, `trained.json`,
+training logs and `parity.json` in `C.pending`. The listing showed no
+`model.onnx` there and no `CA-40.json` in the trial directory. Inspect
+the parity report before diagnosing the export. Preserve the checkpoint
+and keep any later diagnostic separate from the saved promotion.
+
+**Historical procedure.** Do not replay these commands on the completed
+run. The steps below describe the original Gen 5 starting state, hosted
+self-play, Mac trials and Kaggle promotion. For current work use the
+[Gen 7 handoff](HANDOFF.md).
 
 ## 1. Check the existing Mac run
 
