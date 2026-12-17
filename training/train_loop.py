@@ -52,7 +52,7 @@ def train_steps(
     model, loader, *, steps: int, device: torch.device, lr: float = 1e-3,
     weight_decay: float = 1e-4, warmup_steps: int = 100,
     steps_per_epoch: int = 500, q_ratio: float = 0.0, val_loader=None,
-    train_probe_loader=None, on_record=None,
+    train_probe_loader=None, on_record=None, replay_loader=None,
 ) -> dict:
     """Train on one continuous loader stream; log block means as JSON lines.
 
@@ -69,12 +69,17 @@ def train_steps(
     sums = [0.0, 0.0, 0.0]
     val = None
     probe = None
+    trial = {}
+    if replay_loader is not None:
+        trial["baseline_selfplay_val"] = evaluate(model, replay_loader, device)
     if on_record is not None:
         probe = evaluate(model, train_probe_loader, device) if train_probe_loader is not None else None
         val = evaluate(model, val_loader, device) if val_loader is not None else None
+        if replay_loader is not None:
+            trial["baseline_val"] = val
         on_record(dict(phase="baseline", steps=0, samples_seen=0,
                        seconds=time.perf_counter() - started, lr=lr, q_ratio=q_ratio,
-                       train=None, train_probe=probe, val=val))
+                       train=None, train_probe=probe, val=val, selfplay_val=trial.get("baseline_selfplay_val")))
     for step in range(steps):
         try:
             cpu_batch = next(batches)
@@ -99,6 +104,8 @@ def train_steps(
             val = evaluate(model, val_loader, device) if val_loader is not None else None
             probe = (evaluate(model, train_probe_loader, device)
                      if train_probe_loader is not None else None)
+            if replay_loader is not None and step + 1 == steps:
+                trial["selfplay_val"] = evaluate(model, replay_loader, device)
             empty_cache(device)
             record = dict(zip(("loss", "policy_loss", "wdl_loss"),
                               (value / block_steps for value in sums)))
@@ -109,9 +116,9 @@ def train_steps(
                 on_record(dict(phase="epoch", steps=step + 1, samples_seen=samples_seen,
                                seconds=record["seconds"], lr=current_lr, q_ratio=q_ratio,
                                train={key: record[key] for key in ("loss", "policy_loss", "wdl_loss")},
-                               train_probe=probe, val=val))
+                               train_probe=probe, val=val, selfplay_val=trial.get("selfplay_val")))
             sums, block_steps = [0.0, 0.0, 0.0], 0
     return {"steps": steps, "samples_seen": samples_seen,
             "seconds": time.perf_counter() - started, "final_loss": losses[0],
             "policy_loss": losses[1], "wdl_loss": losses[2], "val": val,
-            "train_probe": probe}
+            "train_probe": probe, **trial}

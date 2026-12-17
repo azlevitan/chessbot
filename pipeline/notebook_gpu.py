@@ -97,7 +97,7 @@ def setup_ort(env, cache):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--worker", required=True, choices=["colab", "kaggle"])
+    parser.add_argument("--worker", required=True, choices=["colab", "kaggle", "promotion"])
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--limit", type=int)
@@ -108,8 +108,13 @@ def main():
     subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
                    check=True)
     with tempfile.TemporaryDirectory() as tmp:
-        plan = load_bundle(args.bundle, Path(tmp))
-        require(args.worker in plan["owners"], "worker not in plan")
+        if args.worker == "promotion":
+            from promotion_worker import load_bundle as load_promotion
+            require(args.limit is None, "promotion stops at the first decision")
+            load_promotion(args.bundle, Path(tmp))
+        else:
+            plan = load_bundle(args.bundle, Path(tmp))
+            require(args.worker in plan["owners"], "worker not in plan")
     cache = REPO_ROOT / "engine/target/notebook"
     cache.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CARGO_BUILD_JOBS="2", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
@@ -119,8 +124,12 @@ def main():
     subprocess.run(["cargo", "build", "--release", "--locked", "--no-default-features",
                     "--features", "cuda", "--manifest-path", "engine/Cargo.toml"],
                    cwd=REPO_ROOT, env=env, check=True)
-    cmd = [sys.executable, "-u", "pipeline/distribute.py", "worker", "--worker", args.worker,
-           "--ep", "cuda", "--bundle", args.bundle.resolve(), "--out", args.out.resolve()]
+    cmd = [sys.executable, "-u"]
+    if args.worker == "promotion":
+        cmd += ["pipeline/promote.py", "worker"]
+    else:
+        cmd += ["pipeline/distribute.py", "worker", "--worker", args.worker, "--ep", "cuda"]
+    cmd += ["--bundle", args.bundle.resolve(), "--out", args.out.resolve()]
     if args.limit is not None:
         cmd.extend(["--limit", str(args.limit)])
     subprocess.run(cmd, cwd=REPO_ROOT, env=env, check=True)

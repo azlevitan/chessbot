@@ -26,7 +26,8 @@ TRAIN_COLUMNS = tuple(("gen attempt_id attempt_status published phase timestamp 
     "train_probe_policy_loss train_probe_wdl_loss train_probe_policy_top1 train_probe_samples "
     "train_probe_wdl_accuracy train_probe_wdl_brier train_probe_policy_target_entropy train_probe_policy_kl "
     "val_loss val_policy_loss val_wdl_loss val_policy_top1 val_samples val_wdl_accuracy val_wdl_brier "
-    "val_policy_target_entropy val_policy_kl").split())
+    "val_policy_target_entropy val_policy_kl selfplay_val_loss selfplay_val_policy_loss "
+    "selfplay_val_policy_top1 selfplay_val_wdl_loss selfplay_val_wdl_brier selfplay_val_samples").split())
 STAGE_COLUMNS = tuple(("gen attempt_id stage status started_at finished_at seconds peak_rss_bytes "
                        "rss_complete unit stage_attempt coverage_complete rss_required exit_code "
                        "resource_method resource_platform config_json command_json").split())
@@ -114,7 +115,7 @@ def _history(directory, gen, summary, warnings):
             row["attempt_status"] = "complete"
         elif row["attempt_status"] not in ("complete", "failed", "interrupted"):
             row["attempt_status"] = "unfinished"
-        for key in ("train", "train_probe", "val"):
+        for key in ("train", "train_probe", "val", "selfplay_val"):
             _losses(row, key, record.get(key))
         rows.append(row)
     return rows, attempts

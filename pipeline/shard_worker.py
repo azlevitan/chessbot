@@ -16,17 +16,24 @@ from shards import (canonical, digest, expected, load_bundle, output_name, read_
 from stage_support import flags
 
 
-def parity(engine, work, width):
+def parity(engine, work, width, threads=1):
     # Compare against the exact CPU path on real Rust-encoded positions.
     proc = subprocess.run([engine, "infer-bench", "--model", "model.onnx", "--ep", "cuda",
-                           "--verify-fixed", str(width)], cwd=work, text=True,
+                           "--verify-fixed", str(width), "--threads", str(threads)], cwd=work, text=True,
                           stdout=subprocess.PIPE, timeout=300)
     print(proc.stdout, flush=True)
     proc.check_returncode()
     rows = [json.loads(line) for line in proc.stdout.splitlines()]
-    require(rows and rows[0].get("cuda_verified") is True and rows[0]["fixed_batch"] == width
+    validate_parity(rows, width)
+    return rows
+
+
+def validate_parity(rows, width):
+    require(isinstance(rows, list) and len(rows) == 9 and all(isinstance(r, dict) for r in rows)
+            and rows[0].get("kind") == "session" and rows[0].get("cuda_verified") is True
+            and rows[0]["fixed_batch"] == width
             and rows[-1]["kind"] == "summary" and rows[-1]["pass"] is True
-            and [r["requested_batch"] for r in rows[1:-1] if r["pass"] is True]
+            and [r["requested_batch"] for r in rows[1:-1] if r["kind"] == "parity" and r["pass"] is True]
             == [1, 7, 20, 31, 32, 33, 65], "CUDA execution or CPU parity not verified")
 
 

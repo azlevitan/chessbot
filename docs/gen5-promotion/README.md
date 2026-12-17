@@ -3,8 +3,8 @@
 **The match already ran.** Use the [handoff](../HANDOFF.md) to check or
 finish the Mac import, and the [results](../TRAINING_RESULTS.md#promotion-evidence)
 to check the score. This archive records the single-job procedure used
-outside the repository. The production self-play notebooks accept a different
-input format. There is no general remote promotion command yet.
+outside the repository. The current [promotion workflow](../GEN6.md#4-run-one-promotion-on-kaggle)
+uses a different job format. Keep these Gen 5 files separate.
 
 ## Archived files
 
@@ -65,4 +65,4 @@ authenticate the remote machine. The returned `verified` field contains hashes.
 CUDA profiling output is separate. Retain the notebook version and logs. The Mac
 stage ledger describes cache reuse, so use the remote result for elapsed time.
 See the [Gen 6 implementation plan](../../ROADMAP.md#generation-6-experiment)
-for the proposed replacement.
+for the replacement.

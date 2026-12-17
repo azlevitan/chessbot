@@ -80,10 +80,14 @@ def test_baseline_epoch_and_comparable_probes(history_chunk, capsys):
     result = train_loop.train_steps(
         TinyNet(), loader, steps=3, device=torch.device("cpu"), steps_per_epoch=2,
         q_ratio=1.0, train_probe_loader=probe, val_loader=probe, on_record=records.append,
+        replay_loader=probe,
     )
     assert [row["steps"] for row in records] == [0, 2, 3]
     assert [row["phase"] for row in records] == ["baseline", "epoch", "epoch"]
     assert records[0]["train"] is None
+    assert records[0]["selfplay_val"] == result["baseline_selfplay_val"] == result["baseline_val"]
+    assert records[-1]["selfplay_val"] == result["selfplay_val"] == result["val"]
+    assert records[1]["selfplay_val"] is None
     assert [row["samples_seen"] for row in records] == [0, 4, 6]
     assert [row["seconds"] for row in records] == sorted(row["seconds"] for row in records)
     for row in records:

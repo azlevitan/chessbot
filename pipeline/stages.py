@@ -114,6 +114,8 @@ def export(run_dir, gen, cfg, state) -> None:
     pending = temporary(onnx)
     if not pending.exists() and valid_onnx(onnx):
         return
+    if (candidate/"remote.json").exists():
+        raise ValueError("remote match requires the exact selected export, check model and pending files")
     if not training_ready(candidate):
         raise ValueError(f"{candidate}: export requires complete training outputs")
     invalidate(candidate)

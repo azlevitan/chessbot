@@ -1,17 +1,41 @@
-# Chessbot handoff after the Generation 5 Kaggle match
+# Chessbot handoff for Generation 7
 
-**Start here in the next Codex chat.** Candidate D beat Generation 4 on Kaggle.
-The Mac recomputed `sprt_accept` from the returned games. The last line the
-owner shared was **“Preview only.”** We have no subsequent confirmation of
-`--apply`, a completed loop, or a Generation 6 start. Check the Mac before
-doing any of those things. The live run is on the Mac.
+**Gen 6 is complete.** The original Mac checkout under OneDrive was at
+`aa244e9` (detached HEAD). The last observed state was `7 / 6 / selfplay`
+(current generation / champion / stage), seed 0, no loop lock and no
+`gen_0007` directory. Gen 7 had not started. Leave the loop stopped while
+planning the [next comparison](../ROADMAP.md#generation-7-proposal).
 
-**Suggested first message for a new chat**
+| Saved item | Value |
+| --- | --- |
+| Champion | Gen 6 B, 6 × 64, 8,000 updates, batch 512, Q weight 0.10, 50/50 human and replay |
+| Against Gen 5 D | 55.75% in 200 games, LLR +1.733, promoted at the cap |
+| Ladder relative to Gen 0 | +288.86 Elo |
+| Report | 115,597 self-play rows, final loss 2.49914, human top-1 44.26%, both anchors 1.0 |
 
-> Read docs/HANDOFF.md, docs/TRAINING_RESULTS.md and the Generation 6 section
-> of ROADMAP.md. Help me verify the Mac state, finish Generation 5 only if
-> necessary and plan the 4k/8k/12k comparison from the confirmed champion.
-> Keep my laptop available for work. Preserve my existing run and frozen trials.
+## Before starting Gen 7
+
+1. Recheck the original checkout, `data_store/runs/main/run.json`, loop
+   lock and generation directories. Preserve any newer work and local edits.
+2. Verify the installed Gen 6 files against the hashes in
+   `gens/gen_0006/selection.json` and back up the run before changing models.
+   Preserve the Elite pool, Gen 5 and Gen 6 trials, screens, job receipts
+   and returned results outside Git.
+3. Use the saved B recipe as the reference for the control. Check the new
+   plan explicitly because ordinary loop defaults can differ from the trial.
+   Start a development branch before editing a detached checkout.
+
+The [Gen 6 runbook](GEN6.md) is historical. Skip all Gen 5 and Gen 6
+imports, selections and loop runs. C trained for 12,000 steps and remains
+in `C.pending`. Its export investigation is optional. See the
+[trial results](TRAINING_RESULTS.md#generation-6-budget-comparison).
+
+---
+
+## Archived Gen 5 recovery instructions
+
+The following steps describe the earlier preview and recovery process.
+They are retained for an older backup. **Do not repeat them on the completed run.**
 
 ## 1. Read the Mac state first
 
@@ -165,8 +189,7 @@ PY
 
 Expected state **6 / 5 / selfplay**, last ladder entry Gen 5 around **+248.73**
 relative to Gen 0, installed trial **D / 6 / 0.1 / 4000**. Verify both anchor
-scores from the report. They were not in the preview. Record the observed state
-and any discrepancies here when confirmed. No Gen 6 games are needed to verify it.
+scores from the report. They were not in the preview. No Gen 6 games are needed to verify it.
 
 ## What to carry into the next chat
 
@@ -181,7 +204,7 @@ and any discrepancies here when confirmed. No Gen 6 games are needed to verify i
   `diagnostics.json`, the Gen 5 decision and `distributed.json`. Also check
   `$WORK/D/train.json`, the trial histories and diagnostic screens.
   [Analysis guide](RUN_ANALYSIS.md)
-- **Next engineering task** after verifying the champion is the
+- **Next experiment** after verifying the champion is the
   [Generation 6 comparison](../ROADMAP.md#generation-6-experiment). Ordinary
   training will not carry D's external pool, Q ratio or sampling override
   forward. A new job needs a fresh directory and a published worker revision.

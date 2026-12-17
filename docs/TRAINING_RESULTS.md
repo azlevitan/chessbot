@@ -1,13 +1,12 @@
-# Training results through Generation 5
+# Training results through Generation 6
 
-[Resume the Mac run](HANDOFF.md) · [Experiment protocol](GEN5.md) · [Next experiment](../ROADMAP.md#generation-6-experiment)
+[Resume the Mac run](HANDOFF.md) · [Gen 5 protocol](GEN5.md) · [Gen 6 protocol](GEN6.md) · [Next experiment](../ROADMAP.md#generation-7-proposal)
 
 These are observations from the owner's Mac reports, private distributed
-receipts, trial logs and Kaggle result preview. The repository contains the
+receipts, trial logs and Kaggle result. The repository contains the
 [bootstrap summary](../training/GENERATION_0_RESULTS.json). Later raw data
-stays with the owner. **Generation 4 is the last confirmed saved champion.**
-D won the Gen 5 match. The preview alone does not establish that the Mac
-published that decision.
+stays with the owner. **Gen 6 B is the saved champion.** The Mac's
+selection, decision and report agree with the run state of `7 / 6 / selfplay`.
 
 ## Champion history
 
@@ -22,7 +21,8 @@ the default schedule. G5 used a 0.5 collection override and a frozen trial.
 | 2 | 1 | 70% | 400 | 54.50% | +31.35 [+0.78, +62.42] | Promoted at cap | +52.23 |
 | 3 | 2 | 20% | 160 | 45.00% | −34.86 [−82.89, +13.17] | SPRT reject | — |
 | 4 | 2 | 50% | 200 | 53.25% | +22.62 [−21.24, +66.76] | Promoted at cap | +74.84 |
-| 5 (D) | 4 | 50% | 80 | 73.125% | +173.89 [+103.18, +247.70] | SPRT accept in preview | +248.73 expected |
+| 5 (D) | 4 | 50% | 80 | 73.125% | +173.89 [+103.18, +247.70] | SPRT accept | +248.73 |
+| 6 (B) | 5 | 50% | 200 | 55.75% | +40.13 [−2.16, +81.72] | Promoted at cap | +288.86 |
 
 G1 and G2 used legacy v1 evaluation with only 50 unique openings in 400
 games. Phase 2b introduced a 500-position book, a separate 100-position
@@ -41,8 +41,41 @@ ladder increment, but their self-play can remain in the replay window.
 
 The ladder adds **unrounded** promotion estimates from each incumbent.
 Intervals describe individual matches, conditional on the opponent, and
-are approximate under sequential stopping. No direct Gen 5 vs Gen 0 match
+are approximate under sequential stopping. No direct Gen 6 vs Gen 0 match
 or external Elo calibration has been reported. [Evaluation details](EVALUATION.md)
+
+## Generation 6 budget comparison
+
+**B earned promotion against Gen 5 D.** Its LLR of +1.733 was positive
+at the 200-game cap (`max_games`) and below the +2.944 early acceptance
+threshold. The match interval includes zero. Both anchors scored 1.0.
+The run reported 115,597 new self-play positions.
+
+Each trial started from D with fresh AdamW, six 64-channel blocks, batch
+512, Q weight 0.10 and 50/50 human and replay sampling. Each budget had
+its own cosine decay after 100 warmup steps. The two validation sets
+each contained 4,096 positions. Times include validation and exclude export.
+
+| Trial | Updates | Train time | Final train loss | Human loss | Human top-1 | Self-play loss | Self-play top-1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 4,000 | 13m 38s | 2.5348 | 2.7572 | 43.38% | 2.7425 | 53.64% |
+| B | 8,000 | 27m 58s | 2.4991 | 2.7460 | 44.26% | 2.7463 | 53.15% |
+| C | 12,000 | 41m 19s | 2.4648 | 2.7521 | 43.99% | 2.7569 | 53.39% |
+
+| Trial | Human WDL accuracy | Human Brier | Self-play WDL accuracy | Self-play Brier |
+| --- | ---: | ---: | ---: | ---: |
+| A | 54.22% | 0.5537 | 66.97% | 0.4186 |
+| B | 53.49% | 0.5601 | 66.80% | 0.4181 |
+| C | 53.78% | 0.5627 | 66.58% | 0.4224 |
+
+B had the best human top-1 and lowest human validation loss. A led on
+self-play top-1 and loss. C reduced training loss further while both
+validation losses rose relative to B. Lower Brier scores are better.
+
+The Mac listed `BA-40.json`, but the screen score was unavailable for
+this summary. C remained in `C.pending` without a published ONNX model
+or a recorded C–A screen. Use 8,000 updates as a provisional control.
+The promotion match compared B with D and cannot rank A, B and C.
 
 ## Why the workload moved off the Mac
 
@@ -65,8 +98,9 @@ Five Mac chunks averaged 1,078 s each. Colab finished the other seven under
 the Mac worker name at 311 s each on average. Its own six averaged 299 s.
 Kaggle's six averaged 254 s. The receipt's `provider` matters when workers
 move. The corresponding G5 assignments were **2 Mac, 10 Colab, 12 Kaggle**.
-All 24 were verified and imported without local fill. G5 worker timings
-still need to be read from its own `distributed.json`.
+All 24 were verified and imported without local fill. The G5 report records
+116,501 self-play rows. Stage times are NA in that row. Use its own
+`distributed.json` for worker timings.
 
 Both distributed runs used 50 games per chunk, 400 simulations per move,
 32 parallel games, one leaf per tree, fixed physical batch 32, one thread,
@@ -113,6 +147,8 @@ A and C saw 907,879 distinct human rows. D saw 991,429, about 6.2% of the
 larger pool. Distinct rows may represent the same position in different games.
 
 ## Candidate results
+
+The following results, screens and promotion evidence cover **Gen 5**.
 
 Each human validation summary used 4,096 positions. WDL is the outcome head.
 Lower loss and Brier are better. `q_ratio` weights the search-derived part of
@@ -180,6 +216,12 @@ a 300-ply cap. Two 40-game blocks gave 40 paired observations. The histogram
 `[1, 2, 11, 11, 15]` yields 58.5 points out of 80. LLR **3.812000693** exceeded
 the +2.94444 acceptance boundary for 0 vs +40 Elo at α = β = 0.05. This was
 the first positive early stop. A pair histogram alone cannot recover W/D/L.
+
+The saved match estimate is +173.887 Elo. The Gen 5 ladder entry was
++248.7274 with a conditional 95% interval of [+178.0183, +322.5397].
+The 20-game random and material anchors each scored 1.0. Installed D
+trained for 4,000 steps with six blocks and Q weight 0.10. The report
+shows final training loss 2.61424 and validation top-1 of 43.042%.
 
 Kaggle measured **330.987920658 seconds** for the match alone, 4.14 s/game
 versus 19.76 s/game in G3 on the Mac. The observed ratio of about 4.8 varies

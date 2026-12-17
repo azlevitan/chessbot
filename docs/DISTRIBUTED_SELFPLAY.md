@@ -10,8 +10,8 @@ is needed. GPU access, session duration and speed vary by host.
 
 The commands below illustrate the **historical Gen 4 run** after Gen 3 was
 rejected. For the current run [check the handoff](HANDOFF.md) first.
-For a multi-trial comparison use [the Gen 5 instructions](GEN5.md#3-generate-and-collect-self-play-once)
-and stop after full collection, before `loop.py`.
+For the [Gen 6 comparison](GEN6.md), prepare with `--gen6` and stop after
+full collection, before `loop.py`.
 Start in the repository on the Mac with the existing virtual environment.
 Run each step only after the previous command succeeds. Leave `pipeline/loop.py`
 stopped until the import succeeds.
