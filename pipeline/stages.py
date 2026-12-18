@@ -20,6 +20,7 @@ from stage_support import (
     update_threshold, valid_onnx,
 )
 from window import select_window, train_args, training_seed
+import learning
 from shards import verify_import
 from process_metrics import measured_run
 from analysis_selfplay import archive_selfplay, snapshot_run_selfplay
@@ -41,6 +42,7 @@ def selfplay(run_dir, gen, cfg, state) -> None:
     options = {key: value for key, value in sp.items() if value is not None}
     directory = candidate / "selfplay"
     count = (sp["games"] + sp["games_per_chunk"] - 1) // sp["games_per_chunk"]
+    opening = learning.opening_expected(sp)
     chunks = []
     for index in range(count):
         games = min(sp["games_per_chunk"], sp["games"] - index * sp["games_per_chunk"])
@@ -50,11 +52,12 @@ def selfplay(run_dir, gen, cfg, state) -> None:
         binary = directory / f"chunk_{index:06d}.bin"
         expected = {"format": "chessbot-chunk-v1", "kind": "selfplay", "games": games,
                     "seed": seed, "model": str(model),
-                    **{key: sp[key] for key in ("sims", "max_plies", "temp_plies")}}
+                    **{key: sp[key] for key in ("sims", "max_plies", "temp_plies")},
+                    **opening}
         chunks.append((binary, expected, selfplay_info(binary, expected)))
     directory.mkdir(parents=True, exist_ok=True)
     threshold = generation_threshold(directory, model,
-                                     [info for _, _, info in chunks if info is not None], state)
+                                     [info for _, _, info in chunks if info is not None], state, opening)
     completed = []
     for binary, expected, info in chunks:
         sidecar = binary.with_suffix(".json")
@@ -65,7 +68,8 @@ def selfplay(run_dir, gen, cfg, state) -> None:
                                 "--games", str(expected["games"]), "--seed", str(expected["seed"]),
                                 "--out", str(binary), "--resign-threshold", str(threshold),
                                 *flags(options, ("sims", "parallel", "leaf_batch", "max_plies", "temp_plies",
-                                            "resign_consecutive", "resign_playthrough", "ep", "threads", "infer_batch"))],
+                                            "resign_consecutive", "resign_playthrough", "ep", "threads", "infer_batch")),
+                                *learning.opening_flags(sp)],
                              unit=binary.stem, check=True)
                 info = selfplay_info(binary, expected)
                 if info is None:
@@ -91,7 +95,12 @@ def train(run_dir, gen, cfg, state) -> None:
     initial = incumbent(run, gen, state) / "model.pt"
     if not initial.is_file():
         raise FileNotFoundError(f"incumbent checkpoint not found: {initial}")
-    sources = train_args(select_window(run, gen, cfg))
+    selected = select_window(run, gen, cfg)
+    supervised = {i for i, (paths, _) in enumerate(selected)
+                  if paths and paths[0].parent == run / "supervised"}
+    sources = train_args(selected) + learning.train_flags(cfg, selected, supervised)
+    if "selfplay_val" in cfg["train"]:
+        sources.extend(("--selfplay-val", str(REPO_ROOT / cfg["train"]["selfplay_val"])))
     checkpoint, summary = candidate / "model.pt", candidate / "train.json"
     invalidate(candidate, model=True)
     remove_outputs(checkpoint, summary)
@@ -100,7 +109,7 @@ def train(run_dir, gen, cfg, state) -> None:
                          "--log-json", summary, "--val", run / "supervised_val",
                          "--seed", training_seed(cfg, gen), "--q-ratio", cfg["train"].get("q_ratio", 0.3),
                          *flags(cfg["train"], ("steps", "batch_size", "lr", "weight_decay",
-                                              "warmup_steps", "steps_per_epoch", "device", "val_samples")))
+                                              "warmup_steps", "steps_per_epoch", "device", "val_samples", "drift_tolerance")))
         if not training_ready(candidate):
             raise ValueError(f"{candidate}: training did not publish checkpoint and summary")
     except BaseException:

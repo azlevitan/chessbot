@@ -19,7 +19,8 @@ from loop_lock import LoopLockError, run_lock
 from run_layout import (ENGINE_BIN, generation_dir, read_json, read_run_json,
                         write_json_atomic, write_run_json)
 from shard_worker import worker
-from shards import (WORKERS, canonical, digest, make_plan, model_path, output_name,
+import learning
+from shards import (BOOK, WORKERS, canonical, digest, make_plan, model_path, output_name,
                     read_results, require)
 
 
@@ -49,6 +50,8 @@ def prepare(run, job, workers, *, gen6=False):
         with zipfile.ZipFile(job / "job.zip", "x") as z:
             z.writestr("plan.json", canonical(plan))
             z.write(model_path(run, state), "model.onnx")
+            if "opening_book_sha256" in plan:
+                z.write(learning.book_path(state["config"]["selfplay"]["opening_book"]), BOOK)
         write_json_atomic(job / "plan.json", plan)
     print(f"Generation {plan['generation']} from incumbent {plan['incumbent']}. "
           f"Keep {job / 'job.zip'} private.")
@@ -118,7 +121,8 @@ def collect(run, job, apply=False, fill_local=False, weight=None):
             require(present, "no valid results found")
             require(not missing or fill_local, "missing results, wait or explicitly use --fill-local")
             write_json_atomic(dest / ".inputs.json",
-                              {"model": model, "resign_threshold": state["resign_threshold"]})
+                              {"model": model, "resign_threshold": state["resign_threshold"],
+                               **learning.opening_expected(plan["selfplay"], plan.get("opening_book_sha256"))})
             write_json_atomic(candidate / "distributed.json",
                               {"plan": plan, "workers": receipts, "local_fill": missing,
                                "collected_unix": time.time()})

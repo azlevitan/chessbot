@@ -52,7 +52,9 @@ class ChunkDataset(Dataset):
 
     def __init__(self, paths: list[Path]):
         self.paths = [Path(path) for path in paths]
-        lengths = [read_sidecar(path)["samples"] for path in self.paths]
+        metadata = [read_sidecar(path) for path in self.paths]
+        lengths = [info["samples"] for info in metadata]
+        self.kinds = [info.get("kind") for info in metadata]
         # Empty chunks are complete but cannot be memory-mapped by NumPy.
         self._samples = [open_samples(path) if n else None for path, n in zip(self.paths, lengths)]
         self._offsets = np.concatenate(([0], np.cumsum(lengths, dtype=np.int64)))

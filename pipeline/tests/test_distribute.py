@@ -199,3 +199,43 @@ def test_bundle_allows_only_engine_settings(setup):
     assert "private_notes" not in plan["selfplay"]
     with zipfile.ZipFile(job / "job.zip") as z:
         assert b"never send this" not in z.read("plan.json")
+
+
+def test_portable_book_and_resume_match_local_selfplay(setup, engine_bin, tmp_path):
+    run, job = setup
+    book = tmp_path / "private opening path.txt"
+    book.write_bytes((REPO_ROOT / "engine/data/selfplay_openings.txt").read_bytes())
+    state = read_run_json(run)
+    state["config"]["selfplay"].update(opening_book=str(book), opening_fraction=1)
+    write_run_json(run, state)
+    plan = make(setup, ["mac", "colab"])
+    with zipfile.ZipFile(job / "job.zip") as bundle:
+        assert str(book).encode() not in bundle.read("plan.json")
+        assert bundle.read("selfplay_openings.txt") == book.read_bytes()
+    assert plan["opening_book_sha256"] == digest(book.read_bytes())
+    shard_worker.worker(job / "job.zip", job, "mac", engine_bin, "cpu")
+    assert distribute.collect(run, job, apply=True, fill_local=True) == [1, 3]
+    cfg = dict(state["config"], engine=str(engine_bin))
+    stages.selfplay(run, 4, cfg, state)
+    directory = generation_dir(run, 4) / "selfplay"
+    for path in directory.glob("chunk_*.json"):
+        row = read_json(path)
+        assert row["opening_games"] == row["games"] and row["opening_fraction"] == 1
+        assert row["opening_book"] == plan["opening_book_sha256"]
+        assert sum(row["game_samples"]) == row["samples"]
+    book.write_text("d2d4 d7d5 c2c4 e7e6\n")
+    with pytest.raises(ValueError, match="book changed"):
+        stages.selfplay(run, 4, cfg, state)
+
+
+def test_tampered_book_is_rejected_before_worker_runs(setup, engine_bin):
+    run, job = setup
+    state = read_run_json(run)
+    state["config"]["selfplay"].update(opening_book="engine/data/selfplay_openings.txt", opening_fraction=.2)
+    write_run_json(run, state)
+    make(setup, ["mac"])
+    with zipfile.ZipFile(job / "job.zip") as z:
+        z.extract("model.onnx", job)
+    (job / "selfplay_openings.txt").write_text("changed")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        shard_worker.worker(job, job, "mac", engine_bin)

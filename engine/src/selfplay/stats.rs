@@ -3,6 +3,7 @@
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::openings::SelfPlayBook;
 use super::{GameRecord, SelfPlayConfig, Termination};
 use crate::cli::bin_writer::GameResult;
 
@@ -30,11 +31,16 @@ pub struct SelfPlayStats {
     terminations: Terminations,
     playthrough_games: u64,
     false_positives: u64,
+    /// Samples written per game, in game order (one per searched ply).
+    game_samples: Vec<u64>,
+    book_games: u64,
 }
 
 impl SelfPlayStats {
     pub fn record(&mut self, game: &GameRecord) {
         self.games += 1;
+        self.game_samples.push(game.plies.len() as u64);
+        self.book_games += u64::from(game.from_book);
         if game.playthrough {
             self.playthrough_games += 1;
             if let Some(side) = game.would_resign {
@@ -58,8 +64,23 @@ impl SelfPlayStats {
         }
     }
 
+    /// Sidecar with the training-book fields when `book` was used.
+    pub fn sidecar_with_book(
+        &self, model: &str, seed: u64, cfg: &SelfPlayConfig, book: Option<&SelfPlayBook>,
+    ) -> Value {
+        let mut value = self.sidecar(model, seed, cfg);
+        if let Some(book) = book {
+            let object = value.as_object_mut().expect("sidecar is an object");
+            object.insert("opening_book".into(), book.sha256.clone().into());
+            object.insert("opening_fraction".into(), book.fraction.into());
+            object.insert("opening_games".into(), self.book_games.into());
+        }
+        value
+    }
+
     pub fn sidecar(&self, model: &str, seed: u64, cfg: &SelfPlayConfig) -> Value {
         json!({
+            "game_samples": self.game_samples,
             "kind": "selfplay", "games": self.games, "model": model,
             "seed": seed, "sims": cfg.sims, "max_plies": cfg.max_plies,
             "temp_plies": cfg.temp_plies, "results": self.results,

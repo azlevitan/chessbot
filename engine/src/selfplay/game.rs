@@ -86,6 +86,8 @@ pub struct GameRecord {
     pub playthrough: bool,
     /// First side that reached the resignation streak in a playthrough game.
     pub would_resign: Option<Color>,
+    /// The game began from a self-play opening-book line (played unsearched).
+    pub from_book: bool,
 }
 
 /// Bare kings, or king + one minor piece vs king.

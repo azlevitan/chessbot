@@ -12,6 +12,7 @@ import math
 from pathlib import Path
 import re
 
+import learning
 from run_layout import generation_dir, read_json
 
 
@@ -51,18 +52,22 @@ def select_window(
     supervised_weight = float(schedule[min(gen - 1, len(schedule) - 1)])
     sources = []
     if supervised_weight < 1:
-        paths, samples = [], 0
+        paths, counts, samples = [], [], 0
         oldest = max(1, gen - window["generations"] + 1)
         for generation in range(gen, oldest - 1, -1):
             directory = generation_dir(run_dir, generation) / "selfplay"
             for binary, count in _chunks(directory, newest_first=True):
                 paths.append(binary)
+                counts.append(count)
                 samples += count
                 if samples >= window["max_samples"]:
                     break
             if samples >= window["max_samples"]:
                 break
-        if paths:
+        decay = window.get("recency_decay", 1.0)
+        if paths and decay < 1:
+            sources.extend(learning.recency_sources(paths, counts, 1.0 - supervised_weight, decay))
+        elif paths:
             sources.append((paths, 1.0 - supervised_weight))
     if supervised_weight > 0:
         paths = [binary for binary, _ in _chunks(run_dir / "supervised")]

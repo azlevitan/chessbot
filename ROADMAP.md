@@ -30,6 +30,64 @@ initialized before training. Evaluate at equal simulations and equal time,
 and report GPU throughput, Mac memory use and value calibration alongside
 playing strength. Keep Gen 6 B as the incumbent.
 
+## Learning-process experiments
+
+**Implemented as opt-in options, not yet tested in play.** These come from
+Sutton & Barto's *Reinforcement Learning: An Introduction*. Each is off by
+default and changes nothing in existing runs. [Design and rationale](docs/RL_IMPROVEMENTS_PLAN.md) ·
+[Settings](SPEC.md#optional-learning-settings)
+
+Start with a matched comparison from the Gen 6 B checkpoint. Keep the
+depth experiment separate. The [trial recipes](docs/trial_recipes.json)
+use six blocks, 8,000 updates, Q weight 0.10 and the expanded Elite pool.
+Check that the saved run uses batch 512 and B's optimizer schedule. Freeze
+a single complete self-play import and train a fresh control A alongside E.
+Only E changes the value target, using λ = 0.97.
+
+```bash
+"$PY" pipeline/experiment.py plan --run "$RUN" --work "$WORK" --pool "$POOL" --recipes docs/trial_recipes.json
+"$PY" pipeline/experiment.py train --run "$RUN" --work "$WORK" --candidates A E
+"$PY" pipeline/experiment.py race --run "$RUN" --work "$WORK" --control A --candidates E
+```
+
+Compare the change in held-out self-play Brier score from step zero
+(lower is better). Check human Brier, policy KL, drift alarms and elapsed
+time including preprocessing. Training losses use different targets.
+For a learning curve, repeat both trials at a shorter matched budget in
+a separate work directory. Repeat promising comparisons across independent
+seeds with the same seed within each pair. Track both equal-update and
+equal-time results. Run F, G and H individually against A on the same
+frozen data. G needs replay from multiple generations.
+
+Use the benchmark race to screen. Confirm any apparent gain against
+the matched control on unused openings with colors reversed per pair.
+Choose the match budget and minimum useful gain before playing. Report
+the paired score interval and treat an interval spanning both a gain
+and a loss as inconclusive. Keep the promotion match against Gen 6 B
+independent of this comparison.
+
+- [ ] **λ-return value targets (E).** Self-play chunks now list
+  `game_samples`, and older chunks are segmented from their start positions.
+  λ = 0.97 gives a mean outcome weight of about 0.29 at `q_ratio` 0.1.
+  The trainer refuses runs below 0.1. Compare self-play holdout Brier as
+  well as play.
+- [ ] **Down-weight human outcomes (F).** Human moves still teach the policy
+  at full weight.
+- [ ] **Recency-weighted replay (G).** Most relevant once 8k–12k updates reuse
+  the same replay.
+- [ ] **Prioritized replay (H).** Costs one forward pass over the replay rows
+  before training. Compare at equal elapsed time as well as equal updates.
+- [ ] **Exploring starts.** A self-play setting, not a training recipe. Set
+  `selfplay.opening_book` to `engine/data/selfplay_openings.txt` (1,117 lines
+  disjoint from both match books) with `opening_fraction` 0.15–0.2 for one
+  generation, then compare against a generation without it. Test it before
+  changing the 30 sampling plies.
+- [x] **Racing for selection.** `experiment.py race` replaces fixed 40-game
+  screens. List cheaper candidates first: unclear races keep the control or
+  the earliest survivor.
+- [x] **Drift alarm.** Every `train.json` has `value_drift`, and `experiment.py`
+  warns on alarms.
+
 ## Generation 5 experiments
 
 [Results and history](docs/TRAINING_RESULTS.md) · [Original runbook](docs/GEN5.md)
@@ -107,6 +165,9 @@ Keep the total training budget fixed for the first comparison.
 - [ ] Test one exploration change at a time. Compare 30 vs 40 plies of
   move sampling, then try 80% standard starts, 15% balanced opening lines
   and 5% selected middlegames or endgames. Keep match openings separate.
+  The balanced-opening part is available as `selfplay.opening_book`
+  ([above](#learning-process-experiments)). Middlegame and endgame starts
+  still need a position source.
 - [ ] Compare 400 simulations on every move with 400 on a quarter of moves
   and 100 on the rest. Train the policy on full searches and retain outcome
   supervision for all positions. Compare strength at equal elapsed time.

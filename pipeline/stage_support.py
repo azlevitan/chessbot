@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import learning
 from pathlib import Path
 import shutil
 import subprocess
@@ -95,7 +96,7 @@ def valid_onnx(path: Path) -> bool:
 
 def selfplay_info(binary: Path, expected: dict) -> dict | None:
     info = object_or_none(binary.with_suffix(".json"))
-    if info is None:
+    if info is None or not learning.valid_games(info, expected):
         return None
     if any(type(info.get(key)) is not type(value) or info[key] != value
            for key, value in expected.items()):
@@ -131,7 +132,7 @@ def input_threshold(infos: list[dict], state: dict) -> float:
     return threshold
 
 
-def generation_threshold(directory: Path, model: Path, infos: list[dict], state: dict) -> float:
+def generation_threshold(directory: Path, model: Path, infos: list[dict], state: dict, opening=None) -> float:
     """Freeze inputs before work, including recovery with every sidecar missing."""
     path = directory / ".inputs.json"
     temporary(path).unlink(missing_ok=True)
@@ -140,10 +141,12 @@ def generation_threshold(directory: Path, model: Path, infos: list[dict], state:
         if path.exists():
             raise ValueError(f"{path}: invalid selfplay input metadata")
         threshold = input_threshold(infos, state)
-        write_json_atomic(path, {"model": str(model), "resign_threshold": threshold})
+        write_json_atomic(path, {"model": str(model), "resign_threshold": threshold, **(opening or {})})
         return threshold
     if saved.get("model") != str(model) or "resign_threshold" not in saved:
         raise ValueError(f"{path}: incompatible selfplay inputs")
+    if any(saved.get(k) != (opening or {}).get(k) for k in learning.OPENING_KEYS):
+        raise ValueError("opening book or fraction changed during selfplay")
     threshold = input_threshold([], saved)
     if not math.isclose(input_threshold(infos, saved), threshold, rel_tol=0, abs_tol=1e-7):
         raise ValueError(f"{path}: chunks disagree with the recorded input threshold")
