@@ -53,3 +53,17 @@ Treat the 95% interval as approximate for an individual look at the data. The lo
 To verify the files offline, install `python-chess` in a development environment and run `python engine/data/build_books.py /path/to/chess-openings` with the pinned checkout. Add `--write` only to regenerate the two assets. Production uses the checked-in files. Rust independently verifies legality and rejects transpositions across both books in tests.
 
 Reserve `engine/data/benchmark.txt` for separate comparisons. Pass it to `engine match --openings engine/data/benchmark.txt` and choose a separate output path. Its IDs refer to that book alone. Promotion and anchor matches use the embedded book.
+
+## Confirmation openings
+
+[Phase 9 confirmation](PHASE9.md) uses `engine/data/confirmation.txt` with
+200 color-swapped opening pairs. Verify the file with
+`python engine/data/build_confirmation.py /path/to/chess-openings` using the
+same pinned CC0 checkout described above. The builder extends six- or
+seven-ply prefixes with common quiet moves from the source collection. It
+filters for equal material by piece type, no check or terminal position and
+no immediate mate or undefended capture on the extensions. The final
+eight-ply positions are unique and absent from every prefix of the three
+existing books, including transpositions. Earlier plies may be shared.
+This provides a distinct match schedule. It cannot exclude positions
+encountered naturally in self-play or human data.

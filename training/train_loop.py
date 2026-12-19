@@ -53,6 +53,7 @@ def train_steps(
     weight_decay: float = 1e-4, warmup_steps: int = 100,
     steps_per_epoch: int = 500, q_ratio: float = 0.0, val_loader=None,
     train_probe_loader=None, on_record=None, replay_loader=None,
+    intermediate_selfplay: bool = False, deadline: float | None = None,
 ) -> dict:
     """Train on one continuous loader stream; log block means as JSON lines.
 
@@ -80,6 +81,8 @@ def train_steps(
         on_record(dict(phase="baseline", steps=0, samples_seen=0,
                        seconds=time.perf_counter() - started, lr=lr, q_ratio=q_ratio,
                        train=None, train_probe=probe, val=val, selfplay_val=trial.get("baseline_selfplay_val")))
+    if deadline is not None and time.perf_counter() >= deadline:
+        raise ValueError("compute budget exhausted during setup and baseline validation")
     for step in range(steps):
         try:
             cpu_batch = next(batches)
@@ -101,11 +104,13 @@ def train_steps(
         samples_seen += len(batch["wdl"])
         block_steps += 1
         del cpu_batch, batch, loss, p_loss, v_loss
-        if (step + 1) % steps_per_epoch == 0 or step + 1 == steps:
+        # Finish an update and both holdouts even if they cross the soft limit.
+        due = deadline is not None and time.perf_counter() >= deadline
+        if (step + 1) % steps_per_epoch == 0 or step + 1 == steps or due:
             val = evaluate(model, val_loader, device) if val_loader is not None else None
             probe = (evaluate(model, train_probe_loader, device)
                      if train_probe_loader is not None else None)
-            if replay_loader is not None and step + 1 == steps:
+            if replay_loader is not None and (intermediate_selfplay or deadline is not None or step + 1 == steps):
                 trial["selfplay_val"] = evaluate(model, replay_loader, device)
             empty_cache(device)
             record = dict(zip(("loss", "policy_loss", "wdl_loss"),
@@ -119,7 +124,11 @@ def train_steps(
                                train={key: record[key] for key in ("loss", "policy_loss", "wdl_loss")},
                                train_probe=probe, val=val, selfplay_val=trial.get("selfplay_val")))
             sums, block_steps = [0.0, 0.0, 0.0], 0
-    return {"steps": steps, "samples_seen": samples_seen,
+            if deadline is not None and time.perf_counter() >= deadline:
+                break
+    if deadline is not None:
+        trial["stop_reason"] = "steps" if step + 1 == steps else "time"
+    return {"steps": step + 1, "samples_seen": samples_seen,
             "seconds": time.perf_counter() - started, "final_loss": losses[0],
             "policy_loss": losses[1], "wdl_loss": losses[2], "val": val,
             "train_probe": probe, **trial}

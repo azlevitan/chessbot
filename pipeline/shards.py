@@ -42,7 +42,7 @@ def implementation():
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "engine/Cargo.toml", "engine/Cargo.lock",
          "engine/data/openings.txt", "engine/data/selfplay_openings.txt",
-         "engine/data/benchmark.txt", "engine/src/*.rs", ":(glob)pipeline/*.py"],
+         "engine/data/benchmark.txt", "engine/data/confirmation.txt", "engine/src/*.rs", ":(glob)pipeline/*.py"],
         cwd=REPO_ROOT, text=True)
     paths = [name for name in tracked.split("\0") if name]
     return digest(canonical({name: digest((REPO_ROOT / name).read_bytes()) for name in paths}))

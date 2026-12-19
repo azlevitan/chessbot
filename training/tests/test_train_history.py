@@ -159,3 +159,45 @@ def test_history_write_failure_does_not_mask_training_failure(history_chunk, tmp
     with pytest.raises(KeyboardInterrupt, match="original interruption"):
         train.main(["--source", str(history_chunk), "--out", str(tmp_path / "model.pt"),
                     "--steps", "1", "--device", "cpu"])
+
+
+def test_intermediate_replay_does_not_change_updates(history_chunk):
+    dataset = ChunkDataset([history_chunk])
+    probe = fixed_loader(dataset, [2, 3], 2, 77)
+    nets = [TinyNet(), TinyNet()]
+    for i, net in enumerate(nets):
+        records = []
+        train_loop.train_steps(net, make_loader(dataset, 2, shuffle=False), steps=3,
+                               steps_per_epoch=1, device=torch.device("cpu"), replay_loader=probe,
+                               on_record=records.append, intermediate_selfplay=bool(i))
+        assert [r["steps"] for r in records if r["selfplay_val"]] == ([0, 1, 2, 3] if i else [0, 3])
+    assert all(torch.equal(a, b) for a, b in zip(*[m.parameters() for m in nets]))
+
+
+def test_time_cap_finishes_partial_epoch_and_counts_only_consumed_draws(history_chunk, monkeypatch):
+    from types import SimpleNamespace
+    from data.sampler import WeightedSourceSampler
+    dataset = ChunkDataset([history_chunk])
+    probe = fixed_loader(dataset, [0, 1], 2, 7)
+    sampler = WeightedSourceSampler([(0, len(dataset))], [1.], 40, 7, draw_batch=2, track_draws=True)
+    clock = iter([0., 0., 0., 1., 2.])
+    monkeypatch.setattr(train_loop, "time", SimpleNamespace(perf_counter=lambda: next(clock, 2.1)))
+    records = []
+    args = dict(steps=20, steps_per_epoch=10, device=torch.device("cpu"), replay_loader=probe,
+                val_loader=probe, deadline=2., on_record=records.append)
+    result = train_loop.train_steps(TinyNet(), make_loader(dataset, 2, sampler=sampler), **args)
+    assert [r["steps"] for r in records] == [0, 2]
+    assert result["steps"] == 2 and result["stop_reason"] == "time"
+    assert result["selfplay_val"] == result["val"] == records[-1]["selfplay_val"]
+    assert result["samples_seen"] == sampler.draw_counts[0]["draws"] == 4
+    assert sampler.draw_counts[0]["distinct"] == len(set(list(WeightedSourceSampler(
+        [(0, len(dataset))], [1.], 40, 7))[:4]))
+    with pytest.raises(ValueError, match="budget exhausted"):
+        train_loop.train_steps(TinyNet(), make_loader(dataset, 2, sampler=sampler), **args)
+
+
+@pytest.mark.parametrize("cap", ["-1", "0", "inf", "nan"])
+def test_invalid_compute_limit(cap):
+    with pytest.raises(SystemExit):
+        train.parse_args(["--out", "m", "--steps", "2", "--source", "s",
+                          "--selfplay-val", "v", "--compute-seconds", cap])

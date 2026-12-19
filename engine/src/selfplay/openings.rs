@@ -1,7 +1,7 @@
 //! Training-only opening book for self-play "exploring starts".
 //!
 //! A book line is played without search, so its plies produce no samples.
-//! Lines must not reach any position of either evaluation book: training
+//! Lines must not reach any position of any evaluation book: training
 //! from match openings would contaminate promotion and screening results.
 
 use std::path::Path;
@@ -13,6 +13,8 @@ use crate::eval::openings::{parse_book, BOOK};
 
 /// The separate screening book used by `pipeline/experiment.py`.
 pub const BENCHMARK_BOOK: &str = include_str!("../../data/benchmark.txt");
+
+const CONFIRMATION_BOOK: &str = include_str!("../../data/confirmation.txt");
 
 pub struct SelfPlayBook {
     lines: Vec<Vec<Move>>,
@@ -53,7 +55,7 @@ impl SelfPlayBook {
             "--opening-fraction must be between 0 and 1"
         );
         let lines = parse_book(text).context("invalid self-play opening book")?;
-        let reserved: Vec<Board> = [BOOK, BENCHMARK_BOOK]
+        let reserved: Vec<Board> = [BOOK, BENCHMARK_BOOK, CONFIRMATION_BOOK]
             .into_iter()
             .flat_map(|book| final_positions(&parse_book(book).expect("embedded book is valid")))
             .collect();
@@ -100,12 +102,28 @@ mod tests {
 
     #[test]
     fn evaluation_books_are_rejected_for_training() {
-        let error = SelfPlayBook::from_text(BOOK, BOOK.as_bytes(), 0.5).err().unwrap();
+        let error = SelfPlayBook::from_text(BOOK, BOOK.as_bytes(), 0.5)
+            .err()
+            .unwrap();
         assert!(format!("{error:#}").contains("evaluation-book position"));
         let error = SelfPlayBook::from_text(BENCHMARK_BOOK, BENCHMARK_BOOK.as_bytes(), 0.5)
             .err()
             .unwrap();
         assert!(format!("{error:#}").contains("evaluation-book position"));
+    }
+
+    #[test]
+    fn confirmation_positions_are_distinct_and_reserved() {
+        let combined = format!("{BOOK}{BENCHMARK_BOOK}{CONFIRMATION_BOOK}");
+        assert_eq!(parse_book(&combined).unwrap().len(), 800);
+        let games = parse_book(CONFIRMATION_BOOK).unwrap();
+        for board in final_positions(&games) {
+            assert_eq!(board.status(), cozy_chess::GameStatus::Ongoing);
+            assert!(board.checkers().is_empty());
+        }
+        assert!(
+            SelfPlayBook::from_text(CONFIRMATION_BOOK, CONFIRMATION_BOOK.as_bytes(), 1.0).is_err()
+        );
     }
 
     #[test]

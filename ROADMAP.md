@@ -32,7 +32,7 @@ playing strength. Keep Gen 6 B as the incumbent.
 
 ## Learning-process experiments
 
-**Implemented as opt-in options, not yet tested in play.** These come from
+**Available for matched experiments.** These come from
 Sutton & Barto's *Reinforcement Learning: An Introduction*. Each is off by
 default and changes nothing in existing runs. [Design and rationale](docs/RL_IMPROVEMENTS_PLAN.md) ·
 [Settings](SPEC.md#optional-learning-settings)
@@ -53,10 +53,10 @@ Only E changes the value target, using λ = 0.97.
 Compare the change in held-out self-play Brier score from step zero
 (lower is better). Check human Brier, policy KL, drift alarms and elapsed
 time including preprocessing. Training losses use different targets.
-For a learning curve, repeat both trials at a shorter matched budget in
-a separate work directory. Repeat promising comparisons across independent
-seeds with the same seed within each pair. Track both equal-update and
-equal-time results. Run F, G and H individually against A on the same
+New named trials record both holdouts throughout training. Use the
+[Phase 9 runbook](docs/PHASE9.md) to replicate A, E, H and their combined
+trial I across independent training seeds with the same seed within each pair.
+Track both equal-update and equal-time results. Run F, G and H individually against A on the same
 frozen data. G needs replay from multiple generations.
 
 Use the benchmark race to screen. Confirm any apparent gain against
@@ -79,7 +79,7 @@ independent of this comparison.
   before training. Compare at equal elapsed time as well as equal updates.
 - [ ] **Exploring starts.** A self-play setting, not a training recipe. Set
   `selfplay.opening_book` to `engine/data/selfplay_openings.txt` (1,117 lines
-  disjoint from both match books) with `opening_fraction` 0.15–0.2 for one
+  disjoint from the three evaluation books) with `opening_fraction` 0.15–0.2 for one
   generation, then compare against a generation without it. Test it before
   changing the 30 sampling plies.
 - [x] **Racing for selection.** `experiment.py race` replaces fixed 40-game

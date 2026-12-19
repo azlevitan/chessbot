@@ -8,8 +8,8 @@ regeneration only.
 
 Lines end after 4–8 plies in a position that is not check, not game over and
 has equal material by piece type. No line may pass through the final position
-of any promotion (openings.txt) or benchmark (benchmark.txt) line; the engine
-enforces the same rule when it loads the book (selfplay/openings.rs).
+of any promotion, benchmark or confirmation line. The engine checks this
+rule when loading a book (selfplay/openings.rs).
 """
 
 import argparse
@@ -25,9 +25,9 @@ DATA = Path(__file__).resolve().parent
 OUTPUT = DATA / "selfplay_openings.txt"
 
 
-def evaluation_positions():
+def evaluation_positions(names=("openings.txt", "benchmark.txt", "confirmation.txt")):
     positions = set()
-    for name in ("openings.txt", "benchmark.txt"):
+    for name in names:
         for line in (DATA / name).read_text().splitlines():
             board = chess.Board()
             for move in line.split():

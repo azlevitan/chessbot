@@ -1,0 +1,38 @@
+{
+  "A": {
+    "q_ratio": 0.1,
+    "human": "extra",
+    "blocks": 6,
+    "steps": 8000
+  },
+  "E": {
+    "q_ratio": 0.1,
+    "human": "extra",
+    "value_lambda": 0.97,
+    "blocks": 6,
+    "steps": 8000
+  },
+  "H": {
+    "q_ratio": 0.1,
+    "human": "extra",
+    "priority": {
+      "alpha": 0.6,
+      "mix": 0.5,
+      "beta": 1.0
+    },
+    "blocks": 6,
+    "steps": 8000
+  },
+  "I": {
+    "q_ratio": 0.1,
+    "human": "extra",
+    "value_lambda": 0.97,
+    "blocks": 6,
+    "steps": 8000,
+    "priority": {
+      "alpha": 0.6,
+      "mix": 0.5,
+      "beta": 1.0
+    }
+  }
+}

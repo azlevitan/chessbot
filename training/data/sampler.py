@@ -16,7 +16,7 @@ class WeightedSourceSampler(Sampler[int]):
     def __init__(
         self, source_ranges: list[tuple[int, int]], weights: list[float],
         num_samples: int, seed: int, *, track_draws: bool = False, prefixes=(),
-        row_probabilities: dict[int, np.ndarray] | None = None,
+        row_probabilities: dict[int, np.ndarray] | None = None, draw_batch: int = 4096,
     ):
         """``row_probabilities`` maps a source index (caller order) to a
         distribution over that source's rows; other sources stay uniform."""
@@ -44,7 +44,12 @@ class WeightedSourceSampler(Sampler[int]):
         self._ranges = ranges
         self._cdfs = cdfs
         self.track_draws = track_draws
-        self.draw_counts: list[dict] = []
+        # A timed trial uses one loader batch per draw batch, with no prefetch.
+        self.draw_batch = index(draw_batch)
+        if self.draw_batch < 1:
+            raise ValueError("draw batch must be positive")
+        self._counts = []
+        self._seen = []
         self.prefixes = sorted(set(map(index, prefixes)))
         if any(not 0 < n <= self.num_samples for n in self.prefixes):
             raise ValueError("draw checkpoints must be within the sample stream")
@@ -67,6 +72,11 @@ class WeightedSourceSampler(Sampler[int]):
             raise ValueError("row probabilities must have a positive sum")
         return cdf / cdf[-1]
 
+    @property
+    def draw_counts(self):
+        return [dict(draws=count, distinct=int(np.count_nonzero(seen)))
+                for count, seen in zip(self._counts, self._seen)]
+
     def __len__(self) -> int:
         return self.num_samples
 
@@ -75,14 +85,14 @@ class WeightedSourceSampler(Sampler[int]):
         # choices and each source's row stream independent across candidates.
         if self.track_draws:
             # One byte per record, allocated only for comparison training.
-            seen = [np.zeros(end - start, dtype=bool) for start, end in self._ranges]
-            self.draw_counts = [dict(draws=0, distinct=0) for _ in seen]
+            self._seen = [np.zeros(end - start, dtype=bool) for start, end in self._ranges]
+            self._counts = [0] * len(self._seen)
         streams = np.random.SeedSequence(self.seed).spawn(len(self._ranges) + 1)
         choice, *rows = [np.random.default_rng(stream) for stream in streams]
         self.draw_hashes = {}
         checksum = hashlib.sha256()
-        for offset in range(0, self.num_samples, 4096):
-            n = min(4096, self.num_samples - offset)
+        for offset in range(0, self.num_samples, self.draw_batch):
+            n = min(self.draw_batch, self.num_samples - offset)
             sources = choice.choice(len(rows), size=n, p=self._weights)
             indices = np.empty(n, dtype=np.int64)
             for i, (start, end) in enumerate(self._ranges):
@@ -94,10 +104,8 @@ class WeightedSourceSampler(Sampler[int]):
                     drawn = np.searchsorted(self._cdfs[i], rows[i].random(count), side="right")
                     values = start + np.minimum(drawn, end - start - 1)
                 if self.track_draws:
-                    self.draw_counts[i]["draws"] += len(values)
-                    seen[i][values - start] = True
-                    if offset + n == self.num_samples:
-                        self.draw_counts[i]["distinct"] = int(np.count_nonzero(seen[i]))
+                    self._counts[i] += len(values)
+                    self._seen[i][values - start] = True
                 indices[mask] = values
             if self.prefixes:
                 # A global index identifies both the source and its row under

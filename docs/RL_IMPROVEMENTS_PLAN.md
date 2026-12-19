@@ -176,6 +176,8 @@ w_i = (N·p_i)^(-β) / max_j (N·p_j)^(-β)             # importance-sampling co
 ## Empirical verification
 
 See the [matched comparison](../ROADMAP.md#learning-process-experiments)
-and [trial recipes](trial_recipes.json). The automated suites and small
+and [trial recipes](trial_recipes.json). The [Phase 9 runbook](PHASE9.md)
+covers independent training seeds, matched time budgets, intermediate
+holdouts, factorial scorecards and fixed-budget confirmation. The automated suites and small
 CPU runs check implementation behavior. Playing strength and learning
 efficiency require separate measurements on representative data.
