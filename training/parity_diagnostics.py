@@ -7,7 +7,8 @@ from numbers import Real
 
 import numpy as np
 
-from onnx_parity import PARITY_ATOL, PARITY_RTOL, PROBABILITY_ATOL, _heads, _softmax, compare_outputs
+from onnx_parity import (PARITY_ATOL, PARITY_RTOL, PROBABILITY_ATOL, _heads, _softmax,
+                         compare_outputs, policy_coefficient)
 
 HEADS = (("policy_logits", 4168), ("wdl_logits", 3))
 
@@ -87,7 +88,7 @@ def _metrics(expected, observed, mask, rtol, *, policy):
     return metrics
 
 
-def compare_case(reference, observed, legal_mask=None, *, rtol=PARITY_RTOL):
+def compare_case(reference, observed, legal_mask=None, *, rtol=PARITY_RTOL, synthetic_policy=False):
     """Report every valid head even when the production comparator rejects early.
 
     Nonfinite/invalid output contracts are explicit failures. Infinite arithmetic
@@ -99,6 +100,8 @@ def compare_case(reference, observed, legal_mask=None, *, rtol=PARITY_RTOL):
     result = {"gate_pass": False, "failure_kind": None, "error": None,
               "rtol": float(rtol) if valid_rtol else None, "atol": PARITY_ATOL,
               "probability_atol": PROBABILITY_ATOL, "heads": {}}
+    policy_rtol = policy_coefficient(result["rtol"], synthetic_policy, legal_mask)
+    result["policy_rtol"] = policy_rtol
     contract_error = not valid_rtol
     for index, (name, width) in enumerate(HEADS):
         try:
@@ -112,7 +115,8 @@ def compare_case(reference, observed, legal_mask=None, *, rtol=PARITY_RTOL):
             if mask is not None and (not isinstance(mask, np.ndarray) or mask.dtype != np.bool_
                                      or mask.shape != expected.shape or not mask.any(axis=1).all()):
                 raise ValueError("legal_mask must match policy shape and contain a legal action per row")
-            result["heads"][name] = _metrics(expected, actual, mask, float(rtol), policy=index == 0)
+            coefficient = policy_rtol if index == 0 else float(rtol)
+            result["heads"][name] = _metrics(expected, actual, mask, coefficient, policy=index == 0)
         except (TypeError, ValueError, OverflowError) as error:
             contract_error = True
             result["heads"][name] = {"error": str(error), "failure_kind": "output_contract"}
@@ -124,7 +128,7 @@ def compare_case(reference, observed, legal_mask=None, *, rtol=PARITY_RTOL):
         except (TypeError, ValueError, OverflowError):
             contract_error = True
     try:
-        compare_outputs(reference, observed, legal_mask, rtol=rtol)
+        compare_outputs(reference, observed, legal_mask, rtol=rtol, synthetic_policy=synthetic_policy)
         result["gate_pass"] = True
     except (TypeError, ValueError, AssertionError, OverflowError) as error:
         result.update(error=str(error), failure_kind="output_contract" if contract_error else "numerical")

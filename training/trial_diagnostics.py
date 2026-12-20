@@ -59,7 +59,8 @@ def probe(model, sessions, source):
             cases = rows.setdefault(f"{kind}-{len(x)}", {})
             for label, ref, got in (("torch_vs_onnx", normal, prod), ("fp64_vs_torch", high, normal),
                                     ("fp64_vs_onnx", high, prod), ("torch_vs_unoptimized", normal, plain)):
-                result = compare_case(ref, got, mask, rtol=exporter.PARITY_RTOL if mask is None else 0.)
+                result = compare_case(ref, got, mask, rtol=exporter.PARITY_RTOL if mask is None else 0.,
+                                      synthetic_policy=mask is None)
                 cases.setdefault(label, []).append(result)
     return {key: {label: dict(summary=summarize(reports), batches=reports)
                   for label, reports in group.items()} for key, group in rows.items()}

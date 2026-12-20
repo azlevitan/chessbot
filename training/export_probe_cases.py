@@ -49,7 +49,7 @@ def _record(directory, run, cases, name, reference, observed, *, source, batch,
     pair = None
     try:
         pair = reference(), observed()
-        row.update(compare_case(*pair, mask, rtol=rtol), completed=True)
+        row.update(compare_case(*pair, mask, rtol=rtol, synthetic_policy=source == "random"), completed=True)
     except Exception as error:
         row.update(completed=False, gate_pass=False, failure_kind="operational",
                    error=f"{type(error).__name__}: {error}", heads={})

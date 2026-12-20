@@ -149,3 +149,39 @@ def test_each_mask_row_must_have_a_legal_action():
     legal[1] = False
     with pytest.raises(ValueError, match="per row"):
         compare_outputs(outputs(2), outputs(2), legal)
+
+
+@pytest.mark.parametrize("value,observed", [
+    (-116.09867095947266, -116.09832763671875),
+    (-86.70988464355469, -86.70962524414062),
+])
+def test_synthetic_policy_rounding_only(value, observed):
+    from parity_diagnostics import compare_case
+
+    ref, got = outputs(), outputs()
+    ref[0][0, 1], got[0][0, 1] = value, observed
+    assert not compare_case(ref, got)["gate_pass"]
+    result = compare_case(ref, got, synthetic_policy=True)
+    assert result["gate_pass"] and result["policy_rtol"] == 3e-6
+    assert result["heads"]["policy_logits"]["raw_violation_count"] == 0
+    for options in (dict(rtol=0), dict(legal_mask=np.ones_like(ref[0], dtype=bool))):
+        with pytest.raises(ValueError, match="policy_logits raw"):
+            compare_outputs(ref, got, synthetic_policy=True, **options)
+    ref[1][0, 1], got[1][0, 1] = value, observed
+    with pytest.raises(ValueError, match="wdl_logits raw"):
+        compare_outputs(ref, got, synthetic_policy=True)
+
+
+@pytest.mark.parametrize("value,offset,reason", [
+    (-100., .00041, "raw"), (0., .00011, "raw"), (100., .0002, "probability"),
+    (0., np.nan, "nonfinite"),
+])
+def test_synthetic_corrupt_policy_rejected(value, offset, reason):
+    from parity_diagnostics import compare_case
+
+    ref, got = outputs(), outputs()
+    ref[0][0, :2] = got[0][0, :2] = value
+    got[0][0, 0] += offset
+    with pytest.raises(ValueError, match=reason):
+        compare_outputs(ref, got, synthetic_policy=True)
+    assert not compare_case(ref, got, synthetic_policy=True)["gate_pass"]

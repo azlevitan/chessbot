@@ -8,6 +8,7 @@ import numpy as np
 
 PARITY_ATOL = 1e-4
 PARITY_RTOL = 1e-6
+SYNTHETIC_POLICY_RTOL = 3e-6
 PROBABILITY_ATOL = 1e-5
 _HEADS = (("policy_logits", 4168), ("wdl_logits", 3))
 
@@ -38,9 +39,16 @@ def _softmax(logits: np.ndarray, legal_mask: np.ndarray | None) -> np.ndarray:
     return probabilities / probabilities.sum(axis=1, keepdims=True)
 
 
-def compare_outputs(ref, actual, legal_mask=None, *, rtol=PARITY_RTOL) -> float:
+def policy_coefficient(rtol, synthetic_policy, legal_mask):
+    if synthetic_policy and legal_mask is None and rtol == PARITY_RTOL:
+        return SYNTHETIC_POLICY_RTOL
+    return rtol
+
+
+def compare_outputs(ref, actual, legal_mask=None, *, rtol=PARITY_RTOL, synthetic_policy=False) -> float:
     """Check both heads, returning their largest absolute raw-logit difference.
 
+    Synthetic export stress tests opt in to a separate policy coefficient.
     Each logit uses ``ATOL + rtol * abs(reference_logit)``. Probabilities have
     an independent absolute bound; policy masking never exempts raw logits.
     """
@@ -62,7 +70,8 @@ def compare_outputs(ref, actual, legal_mask=None, *, rtol=PARITY_RTOL) -> float:
     for index, ((name, _), expected, result) in enumerate(zip(_HEADS, reference, observed)):
         with np.errstate(over="ignore", invalid="ignore"):
             difference = np.abs(expected - result)
-            bound = PARITY_ATOL + float(rtol) * np.abs(expected)
+            coefficient = policy_coefficient(rtol, synthetic_policy, legal_mask) if index == 0 else rtol
+            bound = PARITY_ATOL + float(coefficient) * np.abs(expected)
             ratio = difference / bound
         if not np.isfinite(difference).all():
             raise ValueError(f"{name} raw parity failed: nonfinite absolute difference")

@@ -1,5 +1,7 @@
 # Phase 9 · Replicate the Gen 7 learning experiments
 
+For an interrupted Gen 7 study at `23e8d55`, follow [Phase 9.1 recovery](PHASE9_1.md).
+
 The Phase 8 screen used training seed 6 and the benchmark openings. Use it
 to choose hypotheses. Test them on fresh training draws, then confirm one
 predeclared comparison on reserved openings. Keep the Gen 6 incumbent,

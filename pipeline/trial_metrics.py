@@ -34,9 +34,10 @@ def measurements(folder, row):
     return metadata, points
 
 
-def trial(work, plan, name):
-    receipt = candidates.checked(work, plan, name)
-    folder = work / name
+def trial(work, plan, name, *, pending=False):
+    folder = work / (f"{name}.pending" if pending else name)
+    receipt = (candidates.checked_pending(folder, plan, name) if pending
+               else candidates.checked(work, plan, name))
     row = read_json(folder / "train.json")
     spec = candidates.recipe(plan, name)
     require(row["seed"] == plan["seed"] and row["candidate"] == name and row.get("recipe", spec) == spec,
@@ -52,7 +53,7 @@ def trial(work, plan, name):
     require(elapsed >= row["seconds"] > 0 and priority >= 0, "invalid trial timing")
     identity = dict(seed=plan["seed"], candidate=name)
     cap = row.get("compute_seconds")
-    result = dict(identity, attempt_id=row["attempt_id"], model_sha256=receipt["files"]["model.onnx"],
+    result = dict(identity, attempt_id=row["attempt_id"], model_sha256=receipt["files"].get("model.onnx"),
                   device=meta["device"], steps=row["steps"], step_limit=spec["steps"], compute_seconds=cap,
                   stop_reason=row.get("stop_reason", "steps"), samples_seen=row["samples_seen"],
                   steps_per_second=row["steps"] / elapsed, samples_per_second=row["samples_seen"] / elapsed,

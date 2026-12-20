@@ -7,6 +7,7 @@ import candidates
 import gen6
 from replication import expand
 from shards import require
+from run_layout import read_json
 from trial_metrics import HOLDOUTS, METRICS, matches, trial
 
 COMPARE = [f"{label}_{key}" for label in HOLDOUTS for key in (
@@ -56,7 +57,24 @@ def summarize(groups, metrics=COMPARE, *, contrast=False):
     return summary
 
 
-def analyze(roots, control="A", names=None, factorial=None):
+def status(work, plan, name):
+    folder, pending = work/name, work/f"{name}.pending"
+    require(not folder.is_symlink() and not pending.is_symlink(), "unexpected candidate link")
+    if folder.exists():
+        return "published"
+    if pending.exists():
+        return "pending"
+    failed = work/f"{name}.failed.json"
+    if failed.exists():
+        record = read_json(failed)
+        require(record["plan"] == candidates.signature(plan) and record["candidate"] == name,
+                "training failure record changed")
+        return "training failed"
+    return "unstarted"
+
+
+def analyze(roots, control="A", names=None, factorial=None, *, partial=False):
+    require(not (partial and factorial), "partial reports cannot include factorial comparisons")
     plans = list(expand(roots))
     require(plans and len({p["seed"] for _, p in plans}) == len(plans), "duplicate or missing training seed")
     require(len({design(p) for _, p in plans}) == 1, "unmatched comparison inputs or budgets")
@@ -68,13 +86,23 @@ def analyze(roots, control="A", names=None, factorial=None):
     if factorial:
         validate_factorial({n: candidates.recipe(plan, n) for n in names}, factorial, control)
     trials, deltas, contrasts = defaultdict(list), defaultdict(list), defaultdict(list)
-    warnings, curves, inputs = [], [], []
+    warnings, curves, inputs, inventory = [], [], [], []
+    if partial:
+        warnings.append("Partial training inventory. Pending models cannot enter matches or selection.")
     for work, frozen in plans:
         seed = frozen["seed"]
         inputs.append(dict(work=str(work), seed=seed, plan=candidates.signature(frozen)))
         by_name = {}
         for name in names:
-            row, points = trial(work, frozen, name)
+            if partial:
+                state = status(work, frozen, name)
+                inventory.append(dict(seed=seed, candidate=name, status=state))
+                if state not in ("published", "pending"):
+                    continue
+                row, points = trial(work, frozen, name, pending=state == "pending")
+                row["status"] = state
+            else:
+                row, points = trial(work, frozen, name)
             by_name[name] = row
             trials[name].append(row)
             curves.extend(points)
@@ -89,6 +117,8 @@ def analyze(roots, control="A", names=None, factorial=None):
                 warnings.append(f"{name} seed {seed} exceeded the final Brier drift tolerance.")
             elif any(row[label + "_max_drift"] > row["drift_tolerance"] for label in HOLDOUTS):
                 warnings.append(f"{name} seed {seed} exceeded the Brier tolerance during training.")
+        if partial:
+            continue
         matches(work, frozen, control, by_name, warnings)
         for name, row in by_name.items():
             if name != control:
@@ -118,10 +148,11 @@ def analyze(roots, control="A", names=None, factorial=None):
             warnings.append(f"{name} lacks matching confirmation runs across all seeds. No mean reported.")
         else:
             confirmed[name] = played
-    return dict(format="chessbot-scorecard-v1", control=control, inputs=inputs, warnings=warnings,
+    return dict(format="chessbot-inventory-v1" if partial else "chessbot-scorecard-v1",
+                control=control, inputs=inputs, warnings=warnings, inventory=inventory,
                 design=design(plan), generation=plan["generation"], revision=plan["revision"],
                 recipes={n: candidates.recipe(plan, n) for n in names}, factorial=factorial,
-                trials=rows, curves=curves, summary=summarize(trials),
+                trials=rows, curves=curves, summary=[] if partial else summarize(trials),
                 paired_deltas=[r for group in deltas.values() for r in group],
                 paired_summary=summarize(deltas, contrast=True),
                 confirmation_summary=summarize(confirmed, ["confirmation_score", "confirmation_elo"]),
@@ -129,13 +160,14 @@ def analyze(roots, control="A", names=None, factorial=None):
                 effect_summary=summarize(contrasts, contrast=True))
 
 
-def generate(roots, out, control, names, factorial):
+def generate(roots, out, control, names, factorial, *, partial=False):
     from scorecard_output import write
-    report = analyze(roots, control, names, factorial)
+    report = analyze(roots, control, names, factorial, partial=partial)
     for work, plan in expand(roots):
         require(not out.resolve().is_relative_to(Path(plan["run"]).resolve()),
                 "write the scorecard outside the run")
-        require(all(not out.resolve().is_relative_to(work / name) for name in plan["trials"]),
+        require(all(not out.resolve().is_relative_to(work / (name + suffix))
+                    for name in plan["trials"] for suffix in ("", ".pending")),
                 "write the scorecard outside the candidate directories")
     write(out, report)
     print(f"Verified {len(report['trials'])} trials across {len(report['inputs'])} seed(s). "

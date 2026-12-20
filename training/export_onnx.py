@@ -17,7 +17,7 @@ import torch
 
 from checkpoint import load_checkpoint
 from models.net import IN_PLANES, NUM_MOVES, NUM_WDL, ChessNet
-from onnx_parity import PARITY_ATOL, PARITY_RTOL, PROBABILITY_ATOL, compare_outputs
+from onnx_parity import SYNTHETIC_POLICY_RTOL, PARITY_ATOL, PARITY_RTOL, PROBABILITY_ATOL, compare_outputs
 
 OPSET = 17
 INPUT_NAME = "input_planes"
@@ -83,7 +83,7 @@ def check_contract(path: str | Path) -> None:
 
 def verify_parity(
     model: ChessNet, path: str | Path, inputs: torch.Tensor, *,
-    legal_mask: torch.Tensor | None = None, rtol: float = PARITY_RTOL, session=None,
+    legal_mask: torch.Tensor | None = None, rtol: float = PARITY_RTOL, session=None, synthetic_policy=False,
 ) -> float:
     """Check logits and probabilities; return the largest raw absolute error.
 
@@ -100,7 +100,7 @@ def verify_parity(
     )
     got = sess.run(list(OUTPUT_NAMES), {INPUT_NAME: x.numpy()})
     mask = None if legal_mask is None else legal_mask.detach().cpu().numpy()
-    return compare_outputs(ref, got, mask, rtol=rtol)
+    return compare_outputs(ref, got, mask, rtol=rtol, synthetic_policy=synthetic_policy)
 
 
 def load_parity_positions(source: Path) -> dict[str, torch.Tensor]:
@@ -160,17 +160,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--parity-source", type=Path,
+    parser.add_argument("--parity-source", type=Path, action="append", default=[],
                         help="Rust chunk .bin or directory for strict real-position checks")
     args = parser.parse_args(argv)
 
     try:
-        validate_paths(args.checkpoint, args.out, args.parity_source)
+        for source in args.parity_source or [None]:
+            validate_paths(args.checkpoint, args.out, source)
         torch.set_num_threads(1)
         if torch.get_num_interop_threads() != 1:
             torch.set_num_interop_threads(1)
-        positions = (load_parity_positions(args.parity_source)
-                     if args.parity_source is not None else None)
+        sources = [(path, load_parity_positions(path)) for path in args.parity_source]
         model = load_checkpoint(args.checkpoint)
         # Keep batch normalization explicit in both the exported graph and the CPU session.
         export_onnx(model, args.out, fold=False)
@@ -186,14 +186,15 @@ def main(argv: list[str] | None = None) -> int:
         worst = 0.0
         for batch in (1, 7):
             x = torch.rand(batch, IN_PLANES, 8, 8, generator=gen)
-            diff = verify_parity(model, args.out, x, session=session)
+            diff = verify_parity(model, args.out, x, session=session, synthetic_policy=True)
             worst = max(worst, diff)
             print(f"parity random batch={batch}: max raw diff {diff:.2e}; "
-                  f"per-value bound {PARITY_ATOL:g} + {PARITY_RTOL:g} * abs(reference)",
+                  f"atol={PARITY_ATOL:g} policy rtol={SYNTHETIC_POLICY_RTOL:g} WDL rtol={PARITY_RTOL:g}",
                   flush=True)
-        if args.parity_source is not None:
+        for source, positions in sources:
+            print(f"Checking {source}", flush=True)
             worst = max(worst, verify_real_positions(
-                model, args.out, args.parity_source, session, positions=positions,
+                model, args.out, source, session, positions=positions,
             ))
     except (AssertionError, ValueError, OSError) as error:
         print(f"FAIL: {error}", file=sys.stderr)

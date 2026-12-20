@@ -31,12 +31,15 @@ def publish(work, plan):
           f"held out {plan['holdout']}. No training started.", flush=True)
 
 
-def prepare(root, base, seeds, *, validation_steps=None, compute_seconds=None):
+def prepare(root, base, seeds, *, validation_steps=None, compute_seconds=None, existing=False):
     require(len(seeds) == len(set(seeds)) and seeds, "training seeds must be distinct")
     plans = {root / f"seed-{seed}": configure(base, training_seed=seed,
              validation_steps=validation_steps, compute_seconds=compute_seconds) for seed in seeds}
     manifest = {"format": "chessbot-replicates-v1", "seeds": seeds,
                 "plans": {p.name: candidates.signature(plan) for p, plan in plans.items()}}
+    if existing:
+        require((root / "replicates.json").is_file() and all((p/"plan.sha256").is_file() for p in plans),
+                "recovery needs all original plans and the manifest")
     if root.exists():
         require(read_json(root / "replicates.json") == manifest, "replicate inputs changed")
     else:

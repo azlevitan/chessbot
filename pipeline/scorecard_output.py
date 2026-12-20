@@ -8,7 +8,7 @@ from analysis_plot import _chart
 from run_layout import read_json, write_json_atomic
 from shards import require
 
-TABLES = ("trials", "curves", "summary", "paired_deltas", "paired_summary",
+TABLES = ("inventory", "trials", "curves", "summary", "paired_deltas", "paired_summary",
           "effects", "effect_summary", "confirmation_summary")
 STYLE = """
 body{background:#f7f9fc;color:#1b3046;font:15px/1.55 system-ui;margin:0 auto;max-width:1120px;padding:32px 4vw}
@@ -57,6 +57,9 @@ def render(report):
         warnings = "".join(f"<li>{escape(w)}</li>" for w in report["warnings"])
         parts.append(f'<details open><summary>Review before interpreting</summary><ul>{warnings}</ul></details>')
     who = {"candidate": "Trial", "seed": "Seed"}
+    if report["inventory"]:
+        who["status"] = "Status"
+        parts.append(table("Partial training inventory", report["inventory"], who))
     parts.append(table("Held-out outcomes", rows, dict(who, selfplay_wdl_brier="Self-play Brier",
                        selfplay_brier_gain="Gain", human_wdl_brier="Human Brier", human_brier_gain="Gain",
                        selfplay_policy_kl="Self-play KL", human_policy_top1="Human top 1",

@@ -107,11 +107,21 @@ def trial_sources(plan, spec, human):
     return [(plan["replay"], .5), (human, .5)]
 
 
-def export_pending(work, pending, plan, name):
+class ExportFailure(subprocess.CalledProcessError):
+    """Only the exporter failed. Training and receipt errors remain fatal."""
+
+
+def checked_pending(pending, plan, name):
+    require(not pending.is_symlink(), "unexpected pending directory link")
     # Never give an unsuccessful export a candidate receipt or a published path.
     record = read_json(pending / "trained.json")
     require(canonical(record) == canonical(training_record(pending, plan, name)),
             f"{name} pending checkpoint changed")
+    return record
+
+
+def export_pending(work, pending, plan, name):
+    record = checked_pending(pending, plan, name)
     source = Path(plan["run"]) / "supervised_val"
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         stage = Path(tmp) / name
@@ -122,7 +132,7 @@ def export_pending(work, pending, plan, name):
         try:
             training_process("export_onnx.py", "--checkpoint", stage/"model.pt",
                              "--out", stage/"model.onnx", "--parity-source", source)
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as failure:
             print(f"Export failed. Retry train --candidates {name} to reuse {pending}.",
                   file=sys.stderr, flush=True)
             if (stage/"model.onnx").is_file():
@@ -135,7 +145,7 @@ def export_pending(work, pending, plan, name):
                         print(f"Diagnostic report: {pending / 'parity.json'}", flush=True)
                     except (OSError, subprocess.CalledProcessError) as error:
                         print(f"Could not run diagnostics: {error}", file=sys.stderr)
-            raise
+            raise ExportFailure(failure.returncode, failure.cmd, failure.output, failure.stderr) from failure
         require(record == training_record(stage, plan, name), "checkpoint changed during export")
         write_json_atomic(stage/"receipt.json", receipt(stage, plan, name))
         stage.rename(work/name)
@@ -156,7 +166,12 @@ def train_one(work, plan, name):
         if pending.exists():
             print(f"Reusing {name} training, retrying export only", flush=True)
         else:
-            train_pending(work, pending, plan, name)
+            try:
+                train_pending(work, pending, plan, name)
+            except subprocess.CalledProcessError as error:
+                write_json_atomic(work/f"{name}.failed.json",
+                                  dict(plan=signature(plan), candidate=name, exit_code=error.returncode))
+                raise
         export_pending(work, pending, plan, name)
     checked(work, plan, name)
     return read_json(folder/"train.json")

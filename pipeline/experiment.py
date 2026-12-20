@@ -11,6 +11,7 @@ import gen6
 from loop import validate_state
 from loop_lock import LoopLockError, run_lock
 import replication
+import phase9_recovery as recovery
 from run_layout import ENGINE_BIN, REPO_ROOT, read_json, read_run_json
 from shards import require
 from trial_matches import BOOK, race, screen, confirm
@@ -76,18 +77,44 @@ def compare(args):
         names = args.candidates or list(base["trials"])
         require(set(names) <= set(base["trials"]) and len(set(names)) == len(names),
                 "unknown or duplicate candidate")
-        plans = replication.prepare(work, base, args.seeds, **options)
-        if not args.plan_only:
-            for index, (directory, plan) in enumerate(plans.items()):
-                print(f"Training seed {plan['seed']}", flush=True)
-                shift = index % len(names)
-                train(directory, plan, names[shift:] + names[:shift])
+        revision = base["revision"]
+        if args.recover_phase9:
+            require(args.seeds == [7, 8, 9] and args.validation_steps == 500
+                    and args.compute_seconds in (None, 1200), "expected original Phase 9 budgets and seeds")
+            base = recovery.compatible(base)
+        if args.check_exports or args.export_only:
+            require(not args.candidates, "export operations check the entire arm")
+        existing = args.recover_phase9 or args.check_exports or args.export_only
+        plans = replication.prepare(work, base, args.seeds, existing=existing, **options)
+        if args.plan_only:
+            return
+        if args.recover_phase9 and not args.check_exports:
+            recovery.record_recovery(plans, revision)
+        if args.check_exports or args.export_only:
+            return recovery.exports(plans, args.export_only)
+        failed = []
+        for index, (directory, plan) in enumerate(plans.items()):
+            print(f"Training seed {plan['seed']}", flush=True)
+            shift = index % len(names)
+            for name in names[shift:] + names[:shift]:
+                try:
+                    train(directory, plan, [name])
+                except candidates.ExportFailure:
+                    if not args.continue_on_export_error:
+                        raise
+                    candidates.checked_pending(directory/f"{name}.pending", plan, name)
+                    failed.append(f"{directory.name}/{name}")
+        require(not failed, f"exports still pending: {', '.join(failed)}")
         return
     plan = replication.load_plan(work)
     pool = Path(plan["pool"]) if plan["pool"] else None
     fresh = candidates.freeze(run, state, pool, plan.get("recipe", "gen5"), recipes=plan.get("recipes"))
     if "experiment" in plan:
         fresh = configure(fresh, **plan["experiment"])
+    if args.recover_phase9:
+        require(plan["revision"] == recovery.BASE and "experiment" in plan,
+                "expected frozen Phase 9 trial")
+        fresh = recovery.compatible(fresh)
     verify_plan(plan, fresh)
     budget = plan.get("format") == gen6.FORMAT
     if args.action == "train":
@@ -121,11 +148,18 @@ def main(argv=None):
         cmd = sub.add_parser(action)
         cmd.add_argument("--run", type=Path, required=True)
         cmd.add_argument("--work", type=Path, required=True)
+        cmd.set_defaults(recover_phase9=False)
+        if action in ("replicate", "race", "select", "screen"):
+            cmd.add_argument("--recover-phase9", action="store_true", help="verify and reuse frozen Gen 7 plans")
         if action in ("plan", "replicate"):
             if action == "replicate":
                 cmd.set_defaults(recipe="gen5")
                 cmd.add_argument("--seeds", type=int, nargs="+", required=True)
-                cmd.add_argument("--plan-only", action="store_true")
+                mode = cmd.add_mutually_exclusive_group()
+                mode.add_argument("--plan-only", action="store_true")
+                mode.add_argument("--check-exports", action="store_true", help="temporary re-export of all checkpoints")
+                mode.add_argument("--export-only", action="store_true", help="publish pending checkpoints only")
+                mode.add_argument("--continue-on-export-error", action="store_true")
                 cmd.add_argument("--candidates", nargs="+")
             else:
                 cmd.add_argument("--recipe", choices=("gen5", "gen6"), default="gen5")
@@ -168,12 +202,13 @@ def main(argv=None):
     cmd.add_argument("--out", type=Path, required=True)
     cmd.add_argument("--control", default="A")
     cmd.add_argument("--candidates", nargs="+")
+    cmd.add_argument("--partial", action="store_true", help="training inventory only, no comparisons")
     cmd.add_argument("--factorial", nargs=4, metavar=("BASE", "LAMBDA", "PRIORITY", "BOTH"))
     args = parser.parse_args(argv)
     try:
         if args.action == "scorecard":
             import scorecard
-            scorecard.generate(args.work, args.out, args.control, args.candidates, args.factorial)
+            scorecard.generate(args.work, args.out, args.control, args.candidates, args.factorial, partial=args.partial)
         elif args.action == "confirm":
             work = args.work.resolve()
             with run_lock(work):
